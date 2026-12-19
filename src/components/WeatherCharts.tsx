@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { horizonAt } from "@/lib/terrain";
 import type { CandidateSpot } from "@/lib/types";
-import { localTime, pct } from "./NightPlan";
+import { pct } from "./NightPlan";
+import { eventTime, localTime, slotTime } from "@/lib/localTime";
 import { EvaLineChart } from "./evangelion/line-chart";
 import { EvaBarChart } from "./evangelion/bar-chart";
 
@@ -36,6 +37,7 @@ export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
   const horizonDeg = s.horizonDeg;
 
   const models = [s.ecmwf, s.aifs, s.icon, s.gfs];
+  const autoOrder = [2, 0, 1, 3].filter((i) => !models[i].referenceOnly);
   const series = models.map((m) => new Map(m.hourly.map((p) => [Date.parse(p.time), p])));
   const start = Date.parse(s.timeline[0]?.start ?? "");
   const end = Date.parse(s.timeline[s.timeline.length - 1]?.end ?? "");
@@ -60,7 +62,7 @@ export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
 
   const rows = hourTimestamps.map((t) => {
     const [ec, aifs, icon, gfs] = series.map((m) => m.get(t));
-    const order = layerSource === "auto" ? [2, 0, 1, 3] : [models.findIndex((m) => m.model === layerSource)];
+    const order = layerSource === "auto" ? autoOrder : [models.findIndex((m) => m.model === layerSource)];
     const source = order.find((i) => {
       const p = series[i]?.get(t);
       return p && [p.cloudLow, p.cloudMid, p.cloudHigh].every(Number.isFinite);
@@ -78,11 +80,11 @@ export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
   });
   const layerSourceLabel =
     layerSource === "auto"
-      ? "自动 (优先 ICON，缺报回退 EC/AIFS/GFS)"
+      ? `自动 (优先 ICON，缺报回退 ${s.aifs.referenceOnly ? "EC/GFS" : "EC/AIFS/GFS"})`
       : layerSource === "ecmwf"
         ? "ECMWF IFS"
         : layerSource === "aifs"
-          ? "ECMWF AIFS (AI)"
+          ? s.aifs.referenceOnly ? "ECMWF AIFS（仅供参考）" : "ECMWF AIFS (AI)"
           : layerSource.toUpperCase();
   const layerSwitcher = (
     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -120,7 +122,7 @@ export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
     "%";
   const nightWindowLabel =
     Number.isFinite(sunsetMs) && Number.isFinite(sunriseMs)
-      ? `日落 ${localTime(s.zone, s.twilight.sunset)} – 日出 ${localTime(s.zone, s.twilight.sunrise)}`
+      ? `日落 ${eventTime(s.zone, s.twilight.sunset, false)} – 日出 ${eventTime(s.zone, s.twilight.sunrise, false)}`
       : "夜间观测时段";
   const peak = (k: "low" | "mid" | "high") => reported.reduce((m, r) => Math.max(m, r[k]), 0);
   const layerPeak = Math.max(peak("low"), peak("mid"), peak("high"));
@@ -133,7 +135,7 @@ export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
   const altRows = s.timeline.map((p) => {
     const hDeg = horizonAt(horizonDeg, p.azimuth) ?? NaN;
     return {
-      hour: localTime(s.zone, new Date((Date.parse(p.start) + Date.parse(p.end)) / 2).toISOString()),
+      hour: slotTime(s.zone, p),
       targetAlt: Math.max(0, p.altitude),
       moonAlt: Math.max(0, p.moonAlt),
       horizon: hDeg,
@@ -141,7 +143,9 @@ export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
   });
   const targetPeakAlt = s.timeline.reduce((m, p) => Math.max(m, p.altitude), -90);
   const moonPeakAlt = s.timeline.reduce((m, p) => Math.max(m, p.moonAlt), -90);
-  const minSepSlots = s.timeline.filter((p) => p.moonAlt > 0 && p.moonSep !== null).map((p) => p.moonSep!);
+  const minSepSlots = s.timeline
+    .filter((p) => p.altitude >= p.minimumAltitude && p.moonAlt > 0 && p.moonSep !== null)
+    .map((p) => p.moonSep!);
   const minMoonSep = minSepSlots.length ? Math.min(...minSepSlots) : null;
   const changes = s.timeline.filter((p, i, all) => p.target !== all[i - 1]?.target);
   const automatic = !s.targetPlan && changes.length > 1;
@@ -151,8 +155,11 @@ export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
       ? "逐时最佳目标"
       : s.timeline[0]?.target;
   const hasHorizon = Boolean(horizonDeg?.length);
-  const peakSlot = s.timeline.reduce((best, p) => (p.altitude > best.altitude ? p : best));
-  const direction = s.targetPlan?.avgAzimuthDeg ?? (peakSlot.altitude >= 10 ? peakSlot.azimuth : null);
+  // Automatic timelines can show other targets outside the primary runs.
+  const peakSlot = s.timeline
+    .filter((p) => p.track === s.target && p.altitude >= p.minimumAltitude)
+    .sort((a, b) => b.altitude - a.altitude)[0];
+  const direction = s.targetPlan ? s.targetPlan.avgAzimuthDeg : (peakSlot?.azimuth ?? null);
   const targetDirIdx = direction === null ? null : Math.round(direction / 45) % 8;
   const activeGlow = targetDirIdx !== null ? (s.lightPollution.directionGlow?.[targetDirIdx] ?? null) : null;
   const activeHorizon = direction === null ? null : horizonAt(horizonDeg, direction);
@@ -172,7 +179,7 @@ export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
         curve="linear"
         series={[
           { key: "ec", label: "ECMWF", tone: "amber" },
-          { key: "aifs", label: "AIFS(AI)", tone: "red" },
+          { key: "aifs", label: s.aifs.referenceOnly ? "AIFS（参考）" : "AIFS(AI)", tone: "red" },
           { key: "icon", label: "ICON", tone: "mint" },
           { key: "gfs", label: "GFS", tone: "blue" },
         ]}
@@ -231,7 +238,7 @@ export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
           titleJp={automatic ? "逐时最佳目标与月亮高度" : "目标与月亮高度"}
           description={
             automatic
-              ? changes.map((p) => `${localTime(s.zone, p.start)} ${p.target}`).join(" → ")
+              ? changes.map((p) => `${slotTime(s.zone, p)} ${p.target}`).join(" → ")
               : `${targetLabel} · 时段中点高度，地平线以下按 0° 显示`
           }
           data={altRows}
@@ -247,12 +254,11 @@ export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
           ]}
           formatY={(v) => `${Math.round(v)}°`}
           status={[
-            { label: "目标峰值", value: `${Math.round(targetPeakAlt)}°` },
-            { label: "月亮峰值", value: moonPeakAlt > 0 ? `${Math.round(moonPeakAlt)}°` : "地平线下" },
+            { label: "逐时目标峰值", value: `${Math.round(targetPeakAlt)}°` },
+            { label: "逐时月亮峰值", value: moonPeakAlt > 0 ? `${Math.round(moonPeakAlt)}°` : "地平线下" },
             {
-              label: "最小月距",
-              value:
-                s.targetPlan?.code === "MOON" ? "—" : minMoonSep !== null ? `${minMoonSep}°` : "无月光干扰",
+              label: "逐时最小月距",
+              value: minMoonSep !== null ? `${minMoonSep}°` : "—",
             },
           ]}
         />
@@ -274,7 +280,7 @@ export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
             {targetDirIdx !== null ? (
               <>
                 <span style={{ color: "var(--eu-muted)" }}>
-                  {s.targetPlan ? "目标平均方位 " : "峰值时段方位 "}
+                  {s.targetPlan ? "目标平均方位 " : `${s.target} 逐时峰值方位 `}
                 </span>
                 <b style={{ color: "var(--eu-mint)" }}>{DIRS_CN[targetDirIdx]}</b>
                 <span style={{ color: "var(--eu-muted)" }}> · 光害 </span>
@@ -283,7 +289,7 @@ export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
                 <b style={{ color: horizonTone(activeHorizon).color }}>{horizonTone(activeHorizon).label}</b>
               </>
             ) : (
-              <span style={{ color: "var(--eu-muted)" }}>当晚主目标高度偏低，以下为全向光害与地形遮挡参考</span>
+              <span style={{ color: "var(--eu-muted)" }}>暂无主目标可用方位，以下为全向光害与地形遮挡参考</span>
             )}
           </div>
           <div className="grid grid-cols-4 gap-1.5 text-[11px]">

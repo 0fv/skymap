@@ -1,5 +1,5 @@
 import { Observer } from "astronomy-engine";
-import SunCalc from "suncalc";
+import { moonFraction, moonPosition } from "./astronomy";
 import type { CandidateSpot, TimelineSlot } from "./types";
 import { trackPosition } from "./targets";
 import { horizonAt, ridgeMarginDeg } from "./terrain";
@@ -27,12 +27,19 @@ export interface TargetAzimuthSector {
   labelPoint: [number, number];
 }
 
-export interface TerrainContourOverlay {
+export type TerrainRingSeverity = "moderate" | "high";
+
+export interface TerrainRingArc {
+  severity: TerrainRingSeverity;
+  points: [number, number][];
+}
+
+export interface TerrainRingOverlay {
+  radiusKm: number;
   maxAngleDeg: number;
   maxBearingDeg: number;
   maxDirectionLabel: string;
-  polygon: [number, number][];
-  highBlocks: [number, number][][];
+  arcs: TerrainRingArc[];
   labelPoint: [number, number];
 }
 
@@ -59,18 +66,25 @@ function assess(
     return ["blocked", altitude <= ridge ? "山脊遮挡" : "距山脊不足 " + ridgeMarginDeg + "°"];
   if (altitude < slot.minimumAltitude) return ["blocked", "低于拍摄下限 " + slot.minimumAltitude + "°"];
   if (spot.isWater) return ["poor", "水域仅供参考"];
+  const sample = slot.samples.find((s) => s.start <= time && time < s.end);
+  if (!sample) return ["unknown", "缺少评分时片"];
+  if (sample.state === "hidden") return ["blocked", sample.reason];
+  if (sample.state === "weather") return ["poor", sample.reason];
+  if (sample.state === "missing" || sample.state === "reference") return ["unknown", sample.reason];
+  if (ridge === null) return ["unknown", "地形未核验"];
   if (slot.quality.missing.length) return ["unknown", "缺报 · " + slot.quality.missing.join("、")];
-  if (!slot.clear) return ["poor", (slot.precipProb ?? 0) >= 25 ? "降水风险" : "有效云量过高"];
-  if ((slot.quality.confidence ?? 0) < 40) return ["unknown", "预报可信度不足"];
-  if (spot.status !== "ready") return ["poor", spot.reason || "暂无可靠窗口"];
-  const best = time >= Date.parse(spot.recommendedStart ?? "") && time < Date.parse(spot.recommendedEnd ?? "");
-  if (
-    !best &&
-    !spot.windows.some((w) => w.score >= 52 && Date.parse(w.start) <= time && time < Date.parse(w.end))
-  )
-    return ["poor", "不在抵达后的可用窗口"];
-  if (ridge === null) return ["unknown", best ? "推荐时段 · 地形未核验" : "地形未核验"];
-  return best ? ["best", "推荐可拍"] : ["usable", "备选可拍"];
+  if (!slot.clear) return ["poor", "天气不宜"];
+  const window = spot.windows.find(
+    (w) => w.target === slot.track && Date.parse(w.start) <= time && time < Date.parse(w.end),
+  );
+  if (!window) {
+    if ((sample.score ?? 0) < 55) return ["poor", "时片不足 55 分"];
+    return ["usable", "窗口外可拍"];
+  }
+  if (window.tier === "fair") return ["usable", "可尝试拍摄"];
+  if (window.tier === "short") return ["usable", "可短拍 · 缺 " + window.shortfallMinutes + " 分钟"];
+  if (window.start !== spot.recommendedStart) return ["usable", "备选可拍"];
+  return ["best", window.shortfallMinutes ? "弹性推荐 · 缺 " + window.shortfallMinutes + " 分钟" : "推荐可拍"];
 }
 
 export function buildSightlineTimeline(spot: CandidateSpot) {
@@ -87,12 +101,14 @@ export function buildSightlineTimeline(spot: CandidateSpot) {
       const { altitude, azimuth } = trackPosition(slot.track, date, observer);
       const ridge = horizonAt(spot.horizonDeg, azimuth);
       const [state, reason] = assess(spot, slot, time, altitude, ridge);
-      const moon = SunCalc.getMoonPosition(date, spot.lat, spot.lon);
-      const moonAlt = (moon.altitude * 180) / Math.PI;
-      const moonAz = normalizeDeg((moon.azimuth * 180) / Math.PI + 180);
+      const { altitude: moonAlt, azimuth: moonAz } = moonPosition(date, observer);
       const moonRidge = horizonAt(spot.horizonDeg, moonAz);
       return {
         time,
+        score:
+          state === "down" || state === "blocked"
+            ? null
+            : (slot.samples.find((s) => s.start <= time && time < s.end)?.score ?? null),
         slot,
         target: slot.target,
         altitude,
@@ -103,11 +119,11 @@ export function buildSightlineTimeline(spot: CandidateSpot) {
         moonAz,
         moonAlt,
         moonUp: moonAlt > (moonRidge ?? 0),
-        illumination: Math.round(SunCalc.getMoonIllumination(date).fraction * 100),
+        illumination: Math.round(moonFraction(date) * 100),
       };
     });
   });
-  const mid = (Date.parse(spot.recommendedStart ?? "") + Date.parse(spot.recommendedEnd ?? "")) / 2;
+  const mid = (Date.parse(spot.scoreStart ?? "") + Date.parse(spot.scoreEnd ?? "")) / 2;
   const preferred = Number.isFinite(mid)
     ? frames.reduce((i, f, j) => (Math.abs(f.time - mid) < Math.abs(frames[i].time - mid) ? j : i), 0)
     : frames.reduce((i, f, j) => (f.altitude > frames[i].altitude ? j : i), 0);
@@ -182,27 +198,28 @@ export function buildTargetSector(
 }
 
 /**
- * Build a 360-degree radial terrain horizon obstruction contour from
- * the 72-bearing (5-degree step) elevation profile in `spot.horizonDeg`.
- * Larger radial extension = higher mountain ridge obstruction in that direction.
+ * Build a fixed-radius 360-degree azimuth color ring from the elevation profile
+ * in `spot.horizonDeg`, segmented by obstruction severity (5°+ moderate, 10°+ high).
  */
-export function buildTerrainContour(
+export function buildTerrainRing(
   spot: CandidateSpot,
-  maxRadiusKm: number,
-  maxScaleDeg = 30,
-): TerrainContourOverlay | null {
+  radiusKm: number,
+): TerrainRingOverlay | null {
   const profile = spot.horizonDeg;
   if (!Array.isArray(profile) || profile.length < 12) return null;
 
-  const stepDeg = 360 / profile.length;
+  const n = profile.length;
+  const stepDeg = 360 / n;
   let maxAngleDeg = 0;
   let maxBearingDeg = 0;
 
-  const polygon: [number, number][] = [];
-  const highBlocks: [number, number][][] = [];
-  let currentBlock: [number, number][] = [];
+  const ringPoint = (bearing: number): [number, number] => {
+    const pt = destinationPoint(spot.lat, spot.lon, normalizeDeg(bearing), radiusKm);
+    return [pt.lat, pt.lon];
+  };
 
-  for (let i = 0; i < profile.length; i++) {
+  const runs: { severity: TerrainRingSeverity; indices: number[] }[] = [];
+  for (let i = 0; i < n; i++) {
     const angle = Math.max(0, Number(profile[i]) || 0);
     const bearing = i * stepDeg;
     if (angle > maxAngleDeg) {
@@ -210,45 +227,48 @@ export function buildTerrainContour(
       maxBearingDeg = bearing;
     }
 
-    const ratio = 0.16 + (0.84 * Math.min(angle, maxScaleDeg)) / maxScaleDeg;
-    const pt = destinationPoint(spot.lat, spot.lon, bearing, maxRadiusKm * ratio);
-    const coord: [number, number] = [pt.lat, pt.lon];
-    polygon.push(coord);
+    const severity: TerrainRingSeverity | null = angle >= 10 ? "high" : angle >= 5 ? "moderate" : null;
+    if (!severity) continue;
 
-    if (angle >= 10) {
-      currentBlock.push(coord);
-    } else if (currentBlock.length > 0) {
-      highBlocks.push(currentBlock);
-      currentBlock = [];
+    const prev = runs[runs.length - 1];
+    if (prev && prev.severity === severity && prev.indices[prev.indices.length - 1] === i - 1) {
+      prev.indices.push(i);
+    } else {
+      runs.push({ severity, indices: [i] });
     }
   }
-  if (currentBlock.length) {
-    if (currentBlock.length === profile.length) currentBlock.push(polygon[0]);
-    else if (profile[0] >= 10) currentBlock.push(...highBlocks.shift()!);
-    highBlocks.push(currentBlock);
-  }
-  // An isolated high sample covers half a bearing step on either side.
-  for (const block of highBlocks) {
-    if (block.length !== 1) continue;
-    const i = polygon.indexOf(block[0]);
-    const radius = maxRadiusKm * (0.16 + (0.84 * Math.min(profile[i], maxScaleDeg)) / maxScaleDeg);
-    const edge = (offset: number): [number, number] => {
-      const pt = destinationPoint(spot.lat, spot.lon, (i + offset) * stepDeg, radius);
-      return [pt.lat, pt.lon];
-    };
-    block.unshift(edge(-0.5));
-    block.push(edge(0.5));
+
+  if (
+    runs.length >= 2 &&
+    runs[0].indices[0] === 0 &&
+    runs[runs.length - 1].indices[runs[runs.length - 1].indices.length - 1] === n - 1 &&
+    runs[0].severity === runs[runs.length - 1].severity
+  ) {
+    runs[runs.length - 1].indices.push(...runs.shift()!.indices);
   }
 
-  const labelRatio = 0.16 + (0.84 * Math.min(Math.max(maxAngleDeg, 8), maxScaleDeg)) / maxScaleDeg;
-  const labelPt = destinationPoint(spot.lat, spot.lon, maxBearingDeg, maxRadiusKm * labelRatio * 1.06);
+  const arcs: TerrainRingArc[] = runs.map(({ severity, indices }) => {
+    if (indices.length === n) {
+      const full = indices.map((i) => ringPoint(i * stepDeg));
+      full.push(full[0]);
+      return { severity, points: full };
+    }
+    const points: [number, number][] = [
+      ringPoint((indices[0] - 0.5) * stepDeg),
+      ...indices.map((i) => ringPoint(i * stepDeg)),
+      ringPoint((indices[indices.length - 1] + 0.5) * stepDeg),
+    ];
+    return { severity, points };
+  });
+
+  const labelPt = destinationPoint(spot.lat, spot.lon, maxBearingDeg, radiusKm * 1.12);
 
   return {
+    radiusKm,
     maxAngleDeg: Math.round(maxAngleDeg * 10) / 10,
     maxBearingDeg: Math.round(maxBearingDeg),
     maxDirectionLabel: compassLabel(maxBearingDeg),
-    polygon,
-    highBlocks,
+    arcs,
     labelPoint: [labelPt.lat, labelPt.lon],
   };
 }

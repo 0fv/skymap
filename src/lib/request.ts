@@ -1,5 +1,5 @@
 import type { SavedSpot, TargetMode } from "./types";
-import { recommendedModeForTarget } from "./targets";
+import { findCatalogTarget, recommendedModeForTarget } from "./targets";
 import { clamp } from "./utils";
 
 type RawInput = {
@@ -7,12 +7,17 @@ type RawInput = {
   lon?: unknown;
   originLat?: unknown;
   originLon?: unknown;
+  scanTimestamp?: unknown;
   name?: unknown;
   day?: unknown;
   radius?: unknown;
   mode?: unknown;
+  includeAifs?: unknown;
   targetMode?: unknown;
   targetCode?: unknown;
+  durationMode?: unknown;
+  desiredMinutes?: unknown;
+  setupMinutes?: unknown;
   customSpots?: unknown;
   originIsWater?: unknown;
 };
@@ -32,10 +37,16 @@ function normalizeOptions(raw: RawInput) {
   const mode = raw.mode;
   const target = raw.targetMode;
   const targetMode: TargetMode =
-    target === "milkyway" || target === "planetary" || target === "meteor" ? target : "deepsky";
+    target === "milkyway" ||
+    target === "planetary" ||
+    target === "meteor" ||
+    target === "cluster" ||
+    target === "nebula"
+      ? target
+      : "deepsky";
   const targetCode =
     typeof raw.targetCode === "string" && raw.targetCode.trim()
-      ? raw.targetCode.trim().slice(0, 24)
+      ? (findCatalogTarget(raw.targetCode)?.code ?? null)
       : null;
   const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim().slice(0, 48) : "北京";
 
@@ -44,13 +55,21 @@ function normalizeOptions(raw: RawInput) {
     lon,
     originLat: clamp(toNum(raw.originLat, lat), -85, 85),
     originLon: clamp(toNum(raw.originLon, lon), -180, 180),
+    scanTimestamp: typeof raw.scanTimestamp === "string" ? Date.parse(raw.scanTimestamp) : NaN,
     originIsWater: raw.originIsWater === true || raw.originIsWater === "true" || raw.originIsWater === "1",
     name,
     dayOffset: clamp(Math.trunc(toNum(raw.day, 0)), 0, 4),
     savedSpots: parseSpots(raw.customSpots ?? null),
     settings: {
+      includeAifs: raw.includeAifs !== false && raw.includeAifs !== "false" && raw.includeAifs !== "0" && raw.includeAifs !== 0,
       targetMode: recommendedModeForTarget(targetCode) ?? targetMode,
       targetCode,
+      durationMode: raw.durationMode === "strict" ? "strict" : "flexible",
+      desiredMinutes:
+        raw.desiredMinutes == null || raw.desiredMinutes === ""
+          ? undefined
+          : clamp(Math.round(toNum(raw.desiredMinutes, 30)), 30, 1440),
+      setupMinutes: clamp(Math.round(toNum(raw.setupMinutes, 0)), 0, 1440),
       mode: mode === "nearby" || mode === "darksky" ? mode : "balanced",
       radiusKm: clamp(Math.round(toNum(raw.radius, 120)), 30, 260),
     } as const,
@@ -64,12 +83,17 @@ export function readOptions(request: Request) {
     lon: params.get("lon"),
     originLat: params.get("originLat"),
     originLon: params.get("originLon"),
+    scanTimestamp: params.get("scanTimestamp"),
     name: params.get("name"),
     day: params.get("day"),
     radius: params.get("radius"),
     mode: params.get("mode"),
+    includeAifs: params.get("includeAifs"),
     targetMode: params.get("targetMode"),
     targetCode: params.get("targetCode"),
+    durationMode: params.get("durationMode"),
+    desiredMinutes: params.get("desiredMinutes"),
+    setupMinutes: params.get("setupMinutes"),
     customSpots: params.get("customSpots"),
     originIsWater: params.get("originIsWater"),
   });

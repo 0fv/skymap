@@ -1,19 +1,25 @@
 import { NextResponse } from "next/server";
-import { evaluate } from "@/lib/forecast";
+import { buildCalendars, evaluate } from "@/lib/forecast";
 import { fetchTerrainHorizon } from "@/lib/horizon";
 import { sampleLightPollutionBatch } from "@/lib/lightPollution";
-import { observingDate } from "@/lib/observingDate";
+import { observingDates } from "@/lib/observingDate";
 import { json, weatherFor } from "@/lib/weather";
 import { readOptionsAsync } from "@/lib/request";
+import type { RealSpotCandidate } from "@/lib/spots";
 import { haversineKm } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 
 async function handleProbe(request: Request) {
-  const { lat, lon, originLat, originLon, savedSpots, settings, dayOffset } = await readOptionsAsync(request);
+  const { lat, lon, originLat, originLon, savedSpots, settings, dayOffset, scanTimestamp } =
+    await readOptionsAsync(request);
   const now = new Date();
   const distKm = Math.round(haversineKm(originLat, originLon, lat, lon));
   const [weather, light, geoRaw, horizonDeg] = await Promise.all([
-    weatherFor(distKm ? [{ lat, lon }, { lat: originLat, lon: originLon }] : [{ lat, lon }], now),
+    weatherFor(
+      distKm ? [{ lat, lon }, { lat: originLat, lon: originLon }] : [{ lat, lon }],
+      now,
+      settings.includeAifs,
+    ),
     sampleLightPollutionBatch(
       [{ lat, lon, sqm: savedSpots.find((s) => haversineKm(lat, lon, s.lat, s.lon) < 0.05)?.sqm }],
       true,
@@ -34,32 +40,28 @@ async function handleProbe(request: Request) {
       ? locParts.slice(-2).join(" · ")
       : `自选点 (${lat.toFixed(3)}°, ${lon.toFixed(3)}°)`;
 
-  const anchorDate = observingDate(originLat, originLon, now, dayOffset);
-  const spot = evaluate(
-    {
-      id: "PROBE",
-      name: placeName,
-      category: isWater ? "海域点选" : "地图点选",
-      accessNote: isWater
-        ? "当前点击位于水域/海洋，仅作气象与光害参考"
-        : `自定义点选坐标 ${lat.toFixed(4)}°, ${lon.toFixed(4)}° · 距基准点 ${distKm}km`,
-      isWater,
-      source: "GEO_FILL",
-      sector: "CUSTOM-PROBE",
-      bearing: "CUSTOM",
-      distanceKm: distKm,
-      lat,
-      lon,
-    },
-    weather[0],
-    light[0],
-    settings,
-    now,
-    dayOffset,
-    anchorDate,
-    horizonDeg,
-    weather[1] ?? weather[0],
-  );
+  // A probe may arrive after dawn. Keep the displayed calendar anchor but
+  // still exclude elapsed observation windows using the actual current time.
+  const scanTime = scanTimestamp > 0 && scanTimestamp <= +now ? new Date(scanTimestamp) : now;
+  const anchorDates = observingDates(originLat, originLon, scanTime);
+  const site: RealSpotCandidate = {
+    id: "PROBE",
+    name: placeName,
+    category: isWater ? "海域点选" : "地图点选",
+    accessNote: isWater
+      ? "当前点击位于水域/海洋，仅作气象与光害参考"
+      : `自定义点选坐标 ${lat.toFixed(4)}°, ${lon.toFixed(4)}° · 距基准点 ${distKm}km`,
+    isWater,
+    source: "GEO_FILL",
+    sector: "CUSTOM-PROBE",
+    bearing: "CUSTOM",
+    distanceKm: distKm,
+    lat,
+    lon,
+  };
+  const { spots: [spot] } = buildCalendars(anchorDates, dayOffset, (anchorDate, day) => [
+    evaluate(site, weather[0], light[0], settings, now, day, anchorDate, horizonDeg, weather[1] ?? weather[0]),
+  ]);
   return NextResponse.json({ spot });
 }
 

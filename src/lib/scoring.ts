@@ -1,23 +1,27 @@
 import type {
   AtmosphericInfo,
   CloudLayers,
+  DurationMode,
   LightPollutionInfo,
   MagiVote,
   ModelForecast,
-  MoonInfo,
+  PhotoSample,
+  ScoreDeduction,
+  SitePotential,
   SpotScores,
-  TargetMode,
 } from "./types";
 import { clamp, round1 } from "./utils";
+import { profiles, type Profile } from "./profiles";
+
+export { profiles, type Profile };
+export { profileFor } from "./targets";
 
 /**
- * Effective cloud obstruction weights:
- * Low stratus blocks almost completely (1.0), mid alto strongly (0.8),
- * high thin cirrus partially transparent (0.45).
+ * Blend total cover with a low/middle/high cloud proxy.
  */
 export function effectiveCloudPct(c: CloudLayers): number {
   const layered = c.low * 0.52 + c.mid * 0.32 + c.high * 0.16;
-  return round1(clamp(c.total * 0.55 + layered * 0.45, 0, 100));
+  return clamp(c.total * 0.55 + layered * 0.45, 0, 100);
 }
 
 export function voteForModel(
@@ -25,16 +29,16 @@ export function voteForModel(
   precipProbPct: number,
 ): { vote: MagiVote; reason: string } {
   const eff = effectiveCloudPct(avgCloud);
-  if (precipProbPct >= 40 || eff >= 52) {
+  if (precipProbPct >= 25 || eff >= 40) {
     return {
       vote: "ABORT",
       reason:
-        precipProbPct >= 40
+        precipProbPct >= 25
           ? `降水风险 ${Math.round(precipProbPct)}% · 有效云量 ${Math.round(eff)}%`
           : `高云量遮蔽 (${Math.round(eff)}%)`,
     };
   }
-  if (precipProbPct >= 20 || eff >= 26) {
+  if (precipProbPct >= 20 || eff > 25) {
     return {
       vote: "CAUTION",
       reason: `局部间歇云层 (${Math.round(eff)}%) · 需抓晴窗`,
@@ -46,58 +50,12 @@ export function voteForModel(
   };
 }
 
-export function computeConsensusClouds(models: ModelForecast[]): {
-  consensus: CloudLayers | null;
-  agreementPct: number | null;
-} {
-  const valid = models.filter((m) => m.available && m.nightAvgCloud);
-  if (valid.length === 0) {
-    return {
-      consensus: null,
-      agreementPct: null,
-    };
-  }
-
-  const weightMap: Record<ModelForecast["model"], number> = {
-    ecmwf: 0.32,
-    aifs: 0.28,
-    icon: 0.24,
-    gfs: 0.16,
-  };
-
-  let wSum = 0;
-  let total = 0;
-  let low = 0;
-  let mid = 0;
-  let high = 0;
-
-  for (const m of valid) {
-    const w = weightMap[m.model];
-    wSum += w;
-    total += m.nightAvgCloud!.total * w;
-    low += m.nightAvgCloud!.low * w;
-    mid += m.nightAvgCloud!.mid * w;
-    high += m.nightAvgCloud!.high * w;
-  }
-
-  const consensus: CloudLayers = {
-    total: round1(total / wSum),
-    low: round1(low / wSum),
-    mid: round1(mid / wSum),
-    high: round1(high / wSum),
-  };
-
-  let maxSpread = 0;
-  for (let i = 0; i < valid.length; i++) {
-    for (let j = i + 1; j < valid.length; j++) {
-      const diff = Math.abs(valid[i].nightAvgCloud!.total - valid[j].nightAvgCloud!.total);
-      if (diff > maxSpread) maxSpread = diff;
-    }
-  }
-  const agreementPct = Math.round(clamp(100 - maxSpread * 1.15, 25, 100));
-
-  return { consensus, agreementPct: valid.length > 1 ? agreementPct : null };
-}
+export const modelWeights: Record<ModelForecast["model"], number> = {
+  ecmwf: 0.32,
+  aifs: 0.28,
+  icon: 0.24,
+  gfs: 0.16,
+};
 
 export interface HourlyAgreementSlice {
   durationMs: number;
@@ -134,9 +92,7 @@ export function computeHourlyModelAgreement(params: {
 
   for (const slice of params.slices) {
     const w = Math.max(1, slice.durationMs);
-    const clouds = slice.models
-      .map((m) => m.effCloud ?? m.cloudTotal)
-      .filter((v): v is number => v !== null);
+    const clouds = slice.models.map((m) => m.effCloud ?? m.cloudTotal).filter((v): v is number => v !== null);
     if (clouds.length >= 2) {
       const spread = Math.max(...clouds) - Math.min(...clouds);
       weightedCloudSpread += spread * w;
@@ -150,9 +106,7 @@ export function computeHourlyModelAgreement(params: {
       }
     }
 
-    const precips = slice.models
-      .map((m) => m.precipProb)
-      .filter((v): v is number => v !== null);
+    const precips = slice.models.map((m) => m.precipProb).filter((v): v is number => v !== null);
     if (precips.length >= 2) {
       const pSpread = Math.max(...precips) - Math.min(...precips);
       weightedPrecipSpread += pSpread * w;
@@ -210,309 +164,172 @@ export function computeMagiConsensus(votes: {
   return "CAUTION";
 }
 
-export function computeAtmosphereIndices(params: {
-  aod: number | null;
-  pm25: number | null;
-  visibilityKm: number | null;
-  humidityPct: number | null;
-  tempC: number | null;
-  dewPointC: number | null;
-  windSpeed10m: number | null;
-  windSpeed80m: number | null;
-  jetStreamKmh: number | null;
-  precipProbPct: number | null;
-}): AtmosphericInfo {
-  const dewSpreadC =
-    params.tempC === null || params.dewPointC === null
+export function minimumRecommendedMinutes(desired: number, mode: DurationMode) {
+  return Math.max(30, desired * (mode === "strict" ? 1 : 0.75));
+}
+
+const linear = (x: number, a: number, b: number) => clamp((x - a) / (b - a), 0, 1);
+const sin = (degrees: number) => Math.sin((degrees * Math.PI) / 180);
+const skyQuality = (sqm: number) => linear(sqm, 18, 21.6);
+
+// Only the moonless sky background limits this hypothetical ideal exposure.
+// Compare the same rounded numbers the photographer sees on the score card.
+export function sitePotential(profile: Profile, ledger: Ledger | null): SitePotential | null {
+  if (!ledger) return null;
+  const loss = profiles[profile].k[0];
+  if (loss && ledger.baseSqm == null) return null;
+  const darkness = ledger.baseSqm == null ? 1 : skyQuality(ledger.baseSqm);
+  const ceiling = Math.round(100 * (1 - loss * (1 - darkness)));
+  const score = Math.round(ledger.cumulative[6]);
+  return { ceiling, attainmentPct: clamp(Math.round((100 * score) / ceiling), 0, 100) };
+}
+export const WIND_LIMIT_KMH = 40;
+
+export function atmosphereFactors(
+  a: Pick<
+    AtmosphericInfo,
+    "aod" | "visibilityKm" | "windSpeed10m" | "windShear" | "jetStreamKmh" | "dewSpreadC"
+  >,
+  profile?: Profile,
+) {
+  const aod = a.aod == null ? null : linear(a.aod, 0.65, 0.1);
+  const visibility = a.visibilityKm == null ? null : linear(a.visibilityKm, 4, 20);
+  const transparency = aod == null ? visibility : visibility == null ? aod : Math.min(aod, visibility);
+  const aodConflict = visibility != null && aod != null && visibility - aod >= 0.4;
+  const estimatedSeeing =
+    a.jetStreamKmh == null && a.windShear != null && (profile === "deepsky" || profile === "cluster");
+  const jet = a.jetStreamKmh != null ? linear(a.jetStreamKmh, 160, 60) : estimatedSeeing ? 0.5 : null;
+  const seeing = jet == null || a.windShear == null ? null : Math.min(jet, linear(a.windShear, 24, 8));
+  const stability =
+    a.windSpeed10m == null
       ? null
-      : round1(Math.max(0, params.tempC - params.dewPointC));
-  const windShear =
-    params.windSpeed80m === null || params.windSpeed10m === null
-      ? null
-      : round1(Math.abs(params.windSpeed80m - params.windSpeed10m));
+      : Math.min(
+          linear(a.windSpeed10m, WIND_LIMIT_KMH, 8),
+          a.dewSpreadC == null ? 1 : linear(a.dewSpreadC, 0, 4),
+        );
+  const transparencyConflict = visibility != null && aod != null && Math.abs(visibility - aod) >= 0.4;
+  return { transparency, seeing, stability, estimatedSeeing, aodConflict, transparencyConflict };
+}
 
-  // Seeing (1-5): upper-air 250 hPa jet stream (primary turbulence driver) + surface wind + shear
-  let seeing = params.jetStreamKmh === null ? 4 : 5;
-  if (params.jetStreamKmh !== null) {
-    // < 60 km/h: calm; 90 km/h: moderate; 140+ km/h: strong jet stream turbulence
-    if (params.jetStreamKmh > 150) seeing -= 2.0;
-    else if (params.jetStreamKmh > 110) seeing -= 1.3;
-    else if (params.jetStreamKmh > 75) seeing -= 0.6;
-  }
-  if (params.windSpeed10m === null) seeing -= 0.7;
-  else if (params.windSpeed10m > 32) seeing -= 1.2;
-  else if (params.windSpeed10m > 18) seeing -= 0.5;
-  if (windShear === null) seeing -= 0.4;
-  else if (windShear > 18) seeing -= 0.9;
-  else if (windShear > 10) seeing -= 0.4;
-  if (params.humidityPct === null) seeing -= 0.3;
-  else if (params.humidityPct > 90) seeing -= 0.4;
-  const seeingIndex = round1(clamp(seeing, 1, 5));
+export interface SkySample {
+  altitude: number;
+  azimuth: number;
+  moonAlt: number;
+  moonSep: number | null;
+  fraction: number;
+}
 
-  // Transparency (1-5): AOD + Visibility + Humidity
-  let trans = 5.0;
-  const aod = params.aod ?? 0.3;
-  if (aod > 0.6) trans -= 2.2;
-  else if (aod > 0.35) trans -= 1.3;
-  else if (aod > 0.2) trans -= 0.6;
+export interface Ledger {
+  cumulative: number[];
+  baseSqm: number | null;
+  withoutMoon: number;
+  effectiveSqm: number | null;
+}
 
-  if (params.visibilityKm === null) trans -= 0.8;
-  else if (params.visibilityKm < 6) trans -= 1.8;
-  else if (params.visibilityKm < 12) trans -= 1.0;
-  else if (params.visibilityKm < 20) trans -= 0.4;
+export type Assessment = Pick<PhotoSample, "state" | "reason"> & { ledger: Ledger | null };
 
-  if (params.humidityPct === null) trans -= 0.5;
-  else if (params.humidityPct > 88) trans -= 0.9;
-  else if (params.humidityPct > 75) trans -= 0.4;
+export function scoreSample(
+  profile: Profile,
+  sky: SkySample,
+  light: LightPollutionInfo,
+  atm: AtmosphericInfo,
+  cloud: number | null,
+  rainSource: string,
+  reference: string[] = [],
+): Assessment {
+  const { min, full, k } = profiles[profile];
+  if (sky.altitude < min) return { state: "hidden", reason: "低于拍摄下限 " + min + "°", ledger: null };
+  const veto = [];
+  if (cloud != null && cloud >= 40) veto.push("有效云量 " + round1(cloud) + "%");
+  if (atm.precipProbPct != null && atm.precipProbPct >= 25)
+    veto.push(rainSource + " 降水风险 " + atm.precipProbPct + "%");
+  if (atm.visibilityKm != null && atm.visibilityKm < 4) veto.push("能见度 " + atm.visibilityKm + " km");
+  if (atm.windSpeed10m != null && atm.windSpeed10m >= WIND_LIMIT_KMH)
+    veto.push("风速 " + atm.windSpeed10m + " km/h");
+  if (veto.length) return { state: "weather", reason: veto.join(" · "), ledger: null };
 
-  const transparencyIndex = round1(clamp(trans, 1, 5));
+  const { transparency, seeing, stability } = atmosphereFactors(atm, profile);
+  const gaps = new Set<string>();
+  if (cloud == null) gaps.add("云量");
+  if (atm.precipProbPct == null) gaps.add("降水");
+  if (transparency == null) gaps.add("能见度或 AOD");
+  if (stability == null) gaps.add("地面风");
+  if (k[2] && seeing == null) gaps.add("视宁度风场");
+  const base = light.source === "ESTIMATED" ? null : light.sqm;
+  if (k[0] && base == null) gaps.add("无月 SQM");
+  if (gaps.size) return { state: "missing", reason: "缺少" + [...gaps].join("、"), ledger: null };
 
+  const proximity = profile === "meteor" ? 1 : 1 + Math.max(0, 1 - (sky.moonSep ?? 90) / 90) ** 2;
+  const moon = 19 * sky.fraction ** 2.2 * Math.max(0, sin(sky.moonAlt)) * proximity;
+  const effectiveSqm =
+    base == null || moon === 0 ? base : 22 - 2.5 * Math.log10(10 ** (0.4 * (22 - base)) + moon);
+  const height = linear(sin(sky.altitude), sin(min), sin(full));
+  const qualities = [
+    effectiveSqm == null ? 1 : skyQuality(effectiveSqm),
+    transparency!,
+    seeing ?? 1,
+    height,
+    stability!,
+  ];
+  const cumulative = [100, 100 * (1 - 0.6 * (cloud! / 40) ** 1.4)];
+  k.forEach((penalty, i) => cumulative.push(cumulative[i + 1] * (1 - penalty * (1 - qualities[i]))));
+  // Insert a counterfactual sky step for attribution only, before averaging.
+  const withoutMoon =
+    base == null || moon === 0 ? cumulative[2] : cumulative[1] * (1 - k[0] * (1 - skyQuality(base)));
+  const warnings = [...reference];
+  if (cloud! > 25) warnings.push("有效云量超过 25%");
+  if (atm.dewSpreadC == null) warnings.push("未计结露风险");
   return {
-    aod: params.aod !== null ? round1(params.aod * 100) / 100 : null,
-    pm25: params.pm25 !== null ? round1(params.pm25) : null,
-    visibilityKm: params.visibilityKm === null ? null : round1(params.visibilityKm),
-    humidityPct: params.humidityPct === null ? null : Math.round(params.humidityPct),
-    dewSpreadC,
-    windSpeed10m: params.windSpeed10m === null ? null : round1(params.windSpeed10m),
-    windShear,
-    jetStreamKmh: params.jetStreamKmh !== null ? Math.round(params.jetStreamKmh) : null,
-    seeingIndex,
-    transparencyIndex,
-    tempC: params.tempC === null ? null : round1(params.tempC),
-    precipProbPct: params.precipProbPct === null ? null : Math.round(params.precipProbPct),
+    state: warnings.length ? "reference" : "eligible",
+    reason: warnings.join(" · "),
+    ledger: { cumulative, effectiveSqm, baseSqm: base, withoutMoon },
   };
 }
 
-/**
- * Physics-based sky brightness addition (artificial skyglow + natural moonlight flux in linear units).
- * Returns effective SQM (mag/arcsec²) and effective darkness score (0-100).
- */
-function computeEffectiveSkyBrightness(
-  siteSqm: number,
-  moon: MoonInfo,
-): { effectiveSqm: number; effectiveDarknessScore: number } {
-  // Base site sky flux relative to SQM 22.0 (natural airglow = 1.0)
-  const siteFlux = Math.pow(10, -0.4 * (siteSqm - 22.0));
-
-  // Moonlight flux contribution during astronomical dark window
-  // Opposition surge: lunar brightness scales non-linearly (~fraction^2.2)
-  let moonFlux = 0;
-  if (moon.nightMaxAltitudeDeg > 0 && moon.fraction > 0.04) {
-    const altRad =
-      (clamp(Math.max(moon.nightAvgAltitudeDeg, moon.nightMaxAltitudeDeg * 0.55), 0, 90) * Math.PI) / 180;
-    const altFactor = Math.sin(altRad);
-    // If there is a moonless dark window, moonlight only affects part of the night
-    const moonlessRelief = 1 - moon.moonlessFraction;
-    // Full moon overhead ≈ SQM 18.8 -> flux ~19x natural airglow
-    moonFlux = 19.0 * Math.pow(moon.fraction, 2.2) * altFactor * moonlessRelief;
-  }
-
-  const totalFlux = siteFlux + moonFlux;
-  const effectiveSqm = round1(clamp(22.0 - 2.5 * Math.log10(totalFlux), 17.2, 22.0));
-
-  // Map effective SQM [17.4 .. 22.0] -> [10 .. 100]
-  const effectiveDarknessScore = Math.round(
-    clamp(((effectiveSqm - 17.4) / (22.0 - 17.4)) * 90 + 10, 10, 100),
-  );
-
-  return { effectiveSqm, effectiveDarknessScore };
+const labels: Record<ScoreDeduction["key"], string> = {
+  cloud: "云量",
+  light: "本底光害",
+  moon: "月光",
+  transparency: "透明度",
+  seeing: "视宁度",
+  altitude: "目标高度",
+  stability: "稳定性",
+};
+export function computeRankScore(score: number, minutes: number, mode: "nearby" | "darksky" | "balanced") {
+  return score - (minutes / 30) * (mode === "nearby" ? 6 : mode === "balanced" ? 2 : 0);
 }
 
-/**
- * V2 Physics-Based Stargazing Suitability Engine:
- * Total = WeatherVetoGate * (EffectiveSkyDarkness + Atmosphere + Elevation + Proximity)
- */
-export function scoreCandidateSpot(params: {
-  consensusCloud: CloudLayers;
-  modelAgreementPct: number;
-  bestClearHours: number;
-  bestWindowAvgEffCloud: number | null;
-  lightPollution: LightPollutionInfo;
-  atmosphere: AtmosphericInfo;
-  moon: MoonInfo;
-  elevationM: number;
-  distanceKm: number;
-  radiusKm: number;
-  mode: "balanced" | "darksky" | "nearby";
-  targetMode?: TargetMode;
-  targetFactor: number;
-}): {
-  scores: SpotScores;
-  grade: "S" | "A" | "B" | "C" | "D";
-  observationTag: string;
-  summary: string;
-} {
-  const targetMode: TargetMode = params.targetMode ?? "deepsky";
-  const nightEffCloud = effectiveCloudPct(params.consensusCloud);
-
-  // Window-aware effective cloud: reward >= 3h continuous clear windows even if earlier evening was cloudy
-  let workingEffCloud = nightEffCloud;
-  if (params.bestClearHours >= 4 && params.bestWindowAvgEffCloud !== null) {
-    workingEffCloud = round1(nightEffCloud * 0.4 + params.bestWindowAvgEffCloud * 0.6);
-  } else if (params.bestClearHours >= 3 && params.bestWindowAvgEffCloud !== null) {
-    workingEffCloud = round1(nightEffCloud * 0.6 + params.bestWindowAvgEffCloud * 0.4);
-  }
-
-  // 1. Multiplicative Weather Veto Gate G_weather in [0.06 .. 1.0]
-  // Smooth physical cloud transmittance: 0%->1.00, 15%->0.91, 30%->0.72, 50%->0.44, 70%->0.22
-  let weatherGate = Math.exp(-Math.pow(workingEffCloud / 56, 1.75));
-
-  // Precipitation veto
-  if ((params.atmosphere.precipProbPct ?? 25) >= 25) {
-    weatherGate *= clamp(1 - ((params.atmosphere.precipProbPct ?? 25) - 20) / 80, 0.12, 1);
-  }
-
-  // Radiation fog / heavy haze veto
-  if (
-    (params.atmosphere.visibilityKm ?? 12) < 5 ||
-    ((params.atmosphere.dewSpreadC ?? 2) < 0.8 && (params.atmosphere.humidityPct ?? 75) >= 93)
-  ) {
-    weatherGate *= 0.45;
-  } else if ((params.atmosphere.dewSpreadC ?? 2) < 1.5 && (params.atmosphere.humidityPct ?? 75) >= 88) {
-    weatherGate *= 0.82;
-  }
-
-  // Severe wind tripod/mount-shake penalty
-  if ((params.atmosphere.windSpeed10m ?? 18) > 38) {
-    weatherGate *= 0.76;
-  } else if (targetMode === "deepsky" && (params.atmosphere.windSpeed10m ?? 18) > 24) {
-    // Long-exposure equatorial mounts are sensitive to gusts > 24 km/h
-    weatherGate *= 0.88;
-  }
-
-  // Slight confidence penalty when EC / ICON / GFS strongly disagree
-  if (params.modelAgreementPct < 65) {
-    weatherGate *= clamp(0.84 + (params.modelAgreementPct / 65) * 0.16, 0.84, 1);
-  }
-
-  weatherGate = clamp(weatherGate, 0.06, 1.0);
-  const cloudScore = Math.round(clamp(weatherGate * 100, 0, 100));
-
-  // 2. Effective Sky Darkness (Physical SQM addition of VIIRS light pollution + moonlight)
-  const { effectiveSqm, effectiveDarknessScore } = computeEffectiveSkyBrightness(
-    params.lightPollution.sqm,
-    params.moon,
-  );
-  const lightScore = Math.round(clamp(100 - (params.lightPollution.bortle - 1) * 11.2, 10, 100));
-  const moonScore = params.moon.interferenceScore;
-
-  // 3. Atmosphere score (transparency + seeing including 250hPa jet stream + dew margin)
-  const dewBonus =
-    (params.atmosphere.dewSpreadC ?? 2) >= 3.5 ? 10 : (params.atmosphere.dewSpreadC ?? 2) >= 1.8 ? 4 : -10;
-  const atmScore = Math.round(
-    clamp(params.atmosphere.transparencyIndex * 11 + params.atmosphere.seeingIndex * 7.2 + dewBonus, 10, 100),
-  );
-
-  // 4. Elevation score (higher altitude = thinner airmass & above valley haze)
-  const elevationScore = Math.round(clamp(42 + Math.min(params.elevationM, 2800) * 0.021, 35, 100));
-
-  // 5. Proximity score
-  const proximityScore = Math.round(
-    clamp(100 - (params.distanceKm / Math.max(params.radiusKm, 25)) * 72, 18, 100),
-  );
-
-  // Site intrinsic quality (under clear skies), adapted by targetMode & distance strategy
-  let weights =
-    params.mode === "darksky"
-      ? { sky: 0.56, atm: 0.24, elev: 0.15, prox: 0.05 }
-      : params.mode === "nearby"
-        ? { sky: 0.34, atm: 0.22, elev: 0.08, prox: 0.36 }
-        : { sky: 0.48, atm: 0.24, elev: 0.12, prox: 0.16 };
-
-  if (targetMode === "planetary") {
-    // Prioritize seeing over sky brightness for bright targets, while keeping all 3 strategies distinct.
-    weights =
-      params.mode === "darksky"
-        ? { sky: 0.16, atm: 0.68, elev: 0.12, prox: 0.04 }
-        : params.mode === "nearby"
-          ? { sky: 0.05, atm: 0.56, elev: 0.07, prox: 0.32 }
-          : { sky: 0.08, atm: 0.66, elev: 0.1, prox: 0.16 };
-  } else if (targetMode === "milkyway" || targetMode === "meteor") {
-    weights =
-      params.mode === "darksky"
-        ? { sky: 0.64, atm: 0.2, elev: 0.12, prox: 0.04 }
-        : params.mode === "nearby"
-          ? { sky: 0.38, atm: 0.2, elev: 0.08, prox: 0.34 }
-          : { sky: 0.52, atm: 0.22, elev: 0.12, prox: 0.14 };
-  }
-
-  // For planetary mode, seeing matters even more inside atmScore
-  const effectiveAtmScore =
-    targetMode === "planetary"
-      ? Math.round(
-          clamp(params.atmosphere.seeingIndex * 14.5 + params.atmosphere.transparencyIndex * 5.5, 10, 100),
-        )
-      : atmScore;
-
-  const clearSkyQuality =
-    effectiveDarknessScore * weights.sky +
-    effectiveAtmScore * weights.atm +
-    elevationScore * weights.elev +
-    proximityScore * weights.prox;
-
-  // Final Physics-Gated Score
-  const totalRounded = Math.round(clamp(weatherGate * clearSkyQuality * params.targetFactor, 0, 100));
-
-  const grade = gradeFor(totalRounded);
-
-  // Observation scenario tag
-  let observationTag = "气象受阻 · 不建议出行";
-  if (params.targetFactor < 0.5) observationTag = "目标可见性不足";
-  else if (weatherGate >= 0.75) {
-    if (targetMode === "meteor") observationTag = "流星观测 · 参考辐射点高度";
-    else if (targetMode === "planetary") {
-      observationTag =
-        params.atmosphere.seeingIndex >= 3.8
-          ? "行星/月面极佳 · 高倍锐利"
-          : params.atmosphere.seeingIndex >= 2.8
-            ? "行星/月面可观 · 视宁度中等"
-            : "晴空但急流抖动 · 建议中低倍";
-    } else if (effectiveSqm >= 20.7) {
-      observationTag = targetMode === "milkyway" ? "银河大片极佳" : "深空 / 银河极佳";
-    } else if (effectiveSqm >= 19.6) {
-      observationTag = "广角星空 / 亮星云";
-    } else {
-      observationTag = "晴空 · 天光偏亮";
+// Round cumulative values exactly once, after any window aggregation.
+export function describeScore(
+  ledger: Ledger | null,
+  drive: number,
+  mode: "nearby" | "darksky" | "balanced",
+  rankingQuality?: number,
+): SpotScores {
+  if (!ledger) return { total: null, rankScore: null, effectiveSqm: null, cumulative: [], deductions: [] };
+  const cumulative = ledger.cumulative.map(Math.round);
+  const total = cumulative[6];
+  const steps = [...cumulative.slice(0, 2), Math.round(ledger.withoutMoon), ...cumulative.slice(2)];
+  const deductions = (Object.keys(labels) as ScoreDeduction["key"][]).flatMap((key, i) => {
+    const delta = steps[i + 1] - steps[i];
+    if (!delta) return [];
+    let detail = steps[i] + " → " + steps[i + 1];
+    if (ledger.baseSqm != null && ledger.effectiveSqm != null) {
+      if (key === "light") detail = "无月 SQM " + ledger.baseSqm.toFixed(1);
+      if (key === "moon")
+        detail = "无月 SQM " + ledger.baseSqm.toFixed(1) + " → 含月 " + ledger.effectiveSqm.toFixed(1);
     }
-  } else if (weatherGate >= 0.48) {
-    observationTag =
-      params.bestClearHours >= 3
-        ? `间歇晴窗 · 抓拍 ${params.bestClearHours}h 窗口`
-        : "云量偏多 · 仅适合短时抓拍";
-  }
-
-  // Concise tactical summary
-  const highlights: string[] = [observationTag];
-  if (params.bestClearHours >= 3) {
-    highlights.push(`连续晴空 ${params.bestClearHours}h`);
-  } else if (workingEffCloud > 40) {
-    highlights.push(`有效云量 ${Math.round(workingEffCloud)}%`);
-  }
-  if (params.lightPollution.source !== "ESTIMATED") highlights.push(`估算天光 SQM ${effectiveSqm}`);
-  if (params.atmosphere.jetStreamKmh !== null && params.atmosphere.jetStreamKmh >= 115) {
-    highlights.push(`高空急流偏强(${params.atmosphere.jetStreamKmh}km/h)`);
-  }
-  if ((params.atmosphere.dewSpreadC ?? 2) < 1.8) highlights.push("注意结露起雾");
-
+    return [{ key, label: labels[key], delta, detail }];
+  });
   return {
-    scores: {
-      total: totalRounded,
-      weatherGate: Math.round(weatherGate * 100),
-      effectiveSqm,
-      cloud: cloudScore,
-      lightPollution: lightScore,
-      atmosphere: effectiveAtmScore,
-      moon: moonScore,
-      elevation: elevationScore,
-      proximity: proximityScore,
-    },
-    grade,
-    observationTag,
-    summary: highlights.join(" · "),
+    total,
+    rankScore: computeRankScore(rankingQuality ?? total, drive, mode),
+    effectiveSqm: ledger.effectiveSqm == null ? null : round1(ledger.effectiveSqm),
+    cumulative,
+    deductions,
   };
 }
 
-
-export function gradeFor(score: number): "S" | "A" | "B" | "C" | "D" {
-  return score >= 80 ? "S" : score >= 68 ? "A" : score >= 52 ? "B" : score >= 36 ? "C" : "D";
+export function gradeFor(score: number | null) {
+  return score == null ? "D" : score >= 85 ? "S" : score >= 70 ? "A" : score >= 55 ? "B" : "C";
 }

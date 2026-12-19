@@ -4,10 +4,10 @@ import { discoverRealCandidateSpots } from "../src/lib/spots";
 import { GET as probe } from "../src/app/api/probe/route";
 import { GET as scan } from "../src/app/api/scan/route";
 import type { CandidateSpot, ScanResponse } from "../src/lib/types";
-import { fixture } from "./fixture";
+import { fixture, flatTerrain } from "./fixture";
 
 const now = new Date("2026-12-19T04:00Z");
-const clear = fixture("clear");
+const clear = fixture("clear", 20000);
 const read = async (lat: number, targetCode = "M42", extra = "") => {
   const saved = encodeURIComponent(JSON.stringify([{ name: "机位", lat, lon: 116.4, sqm: 21.7 }]));
   const req = new Request(
@@ -40,15 +40,17 @@ test("expanding Chengdu covers outer rings without displacing origin or favorite
   assert.ok(outer(await pick(240, "darksky")) > outer(await pick(240, "nearby")));
 });
 
-test("an isolated earlier rain peak only penalizes the night, not the M42 window", async (t) => {
+test("earlier rain is reported separately from the M42 window", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now });
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const terrain = flatTerrain(input);
+    if (terrain) return terrain;
     const r = await clear(input);
     if (!r.ok) return r;
     const h = (await r.json()).hourly;
     const url = new URL(String(input));
     if (url.searchParams.get("models") === "ecmwf_ifs025" && url.searchParams.get("latitude") === "39.9102") {
-      h.precipitation_probability[h.time.indexOf("2026-12-19T11:00")] = 95;
+      h.precipitation_probability[h.time.indexOf("2026-12-19T12:00")] = 95; // 11–12 UTC
     }
     return Response.json({ hourly: h, elevation: 50 });
   });
@@ -56,7 +58,7 @@ test("an isolated earlier rain peak only penalizes the night, not the M42 window
     rain = await read(39.9102);
   assert.ok(rain.recommendedStart);
   assert.equal(rain.scores.total, dry.scores.total);
-  assert.ok(rain.nightScore! < dry.nightScore!);
+  assert.equal("nightScore" in rain, false);
   assert.equal(rain.atmosphere.precipProbPct, 95);
   assert.equal(rain.windows[0].rain, 0);
   assert.equal(rain.worstDisagreement, "2026-12-19T11:00:00.000Z");
@@ -65,6 +67,8 @@ test("an isolated earlier rain peak only penalizes the night, not the M42 window
 test("gaps and rain split windows, and endpoint travel rain stays separate", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now });
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const terrain = flatTerrain(input);
+    if (terrain) return terrain;
     const r = await clear(input);
     if (!r.ok) return r;
     const rows = await r.json();
@@ -74,14 +78,14 @@ test("gaps and rain split windows, and endpoint travel rain stays separate", asy
         h.precipitation_probability.fill(85);
         continue;
       }
-      h.precipitation_probability[h.time.indexOf("2026-12-19T14:00")] = 90;
-      for (const hour of [16, 17]) h.wind_speed_250hPa[h.time.indexOf(`2026-12-19T${hour}:00`)] = null;
+      h.precipitation_probability[h.time.indexOf("2026-12-19T15:00")] = 90; // 14–15 UTC
+      for (const hour of [16, 17]) h.wind_speed_80m[h.time.indexOf(`2026-12-19T${hour}:00`)] = null;
     }
     return Response.json(rows);
   });
   const s = await read(39.9103, "M42", "&originLat=39.7&originLon=116.4");
   assert.ok(s.windows.length >= 2);
-  assert.ok(s.recommendedStart);
+  assert.ok(s.windows.every((w) => w.target === "M42"));
   for (const w of s.windows) {
     assert.equal(w.departureRain, 85);
     assert.equal(w.travelRain, w.start.includes("T15:00") ? 90 : 85);
@@ -91,12 +95,14 @@ test("gaps and rain split windows, and endpoint travel rain stays separate", asy
       assert.ok(Date.parse(w.end) <= start || Date.parse(w.start) >= start + 3600000);
     }
   }
-  assert.ok(s.timeline.find((slot) => slot.start.includes("T16:00"))?.quality.missing.includes("高空急流"));
+  assert.ok(s.timeline.find((slot) => slot.start.includes("T16:00"))?.quality.missing.includes("80m 风"));
 });
 
 test("one valid model per slot cannot be promoted by another model's rain data", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now });
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const terrain = flatTerrain(input);
+    if (terrain) return terrain;
     const r = await clear(input);
     if (!r.ok) return r;
     const data = await r.json();

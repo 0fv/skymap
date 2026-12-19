@@ -42,6 +42,7 @@ const CURATED_SPOTS: CuratedSpot[] = [
   { name: "怀柔汤河口镇白河峡谷", category: "峡谷暗夜", accessNote: "距京 1.5h · 公路沿线多处宽阔停车带 · 避开城区光罩", lat: 40.7289, lon: 116.6292 },
   { name: "丰宁坝上草原 (大滩镇)", category: "高原草原", accessNote: "海拔 1450m · 草原地平线极低 · 华北顶级暗夜拍星地", lat: 41.5528, lon: 115.9667 },
   { name: "内蒙明安图射电观测基地", category: "天文台", accessNote: "海拔 1300m · 中科院射电日像仪阵列 · 草原科幻星空机位", lat: 42.1167, lon: 115.2667 },
+  { name: "内蒙古乌兰哈达火山群 (3/5号火山)", category: "草原火山", accessNote: "海拔 1500m · 火山锥剪影与银河拱桥 · 华北顶级科幻星空机位", lat: 41.9167, lon: 113.1667 },
   { name: "塞罕坝 / 乌兰布统草原", category: "高原草原", accessNote: "海拔 1500–1800m · 华北经典暗夜露营与银河摄影地", lat: 42.0667, lon: 117.1667 },
   { name: "张家口草原天路 (桦皮岭)", category: "高山草原", accessNote: "海拔 1900m+ · 风车银河经典前景 · 柏油路直达", lat: 41.1583, lon: 115.4321 },
   { name: "蔚县小五台山北麓", category: "高山暗夜", accessNote: "京西深山低光害 · 山谷安静 · 夜间行车注意落石", lat: 39.9612, lon: 115.0258 },
@@ -82,13 +83,30 @@ const CURATED_SPOTS: CuratedSpot[] = [
 
   // ==================== 川渝 ====================
   { name: "成都龙泉山丹景台", category: "近郊观景台", accessNote: "距成都 1h 内 · 东向视野开阔 · 适合月面与行星观测", lat: 30.3825, lon: 104.3167 },
+  { name: "龙泉山狮子宝观景台", category: "近郊观景台", accessNote: "天府新区丹景山高空栈道 · 距成都 1h · 适合城市灯火与星轨同框", lat: 30.3787, lon: 104.1792 },
+  { name: "金堂龚家山观景台", category: "近郊观景台", accessNote: "龙泉山脉北段 360° 观景台 · 俯瞰沱江湾夜景与星轨 · 距成都 1.5h", lat: 30.7292, lon: 104.4888 },
+  { name: "蒲江长秋山 (长秋月观景台)", category: "近郊观景台", accessNote: "海拔 780m · 270° 视野低光害 · 晴夜可拍雪山与星空同框 · 距成都 1.5h", lat: 30.1500, lon: 103.6300 },
+  { name: "丹棱老峨山", category: "山地观星", accessNote: "海拔 1142m · 小众静谧低光害 · 距成都 1.5–2h 适合周末露营拍星", lat: 29.9700, lon: 103.3400 },
+  { name: "洪雅玉屏山滑翔伞基地", category: "山地观星", accessNote: "距成都 2–2.5h · 高山草坪起飞场视野无遮挡 · 森林覆盖率高光害低", lat: 29.7489, lon: 103.2300 },
+  { name: "什邡蓥华山 (钟鼎寺/红峡谷)", category: "山地观星", accessNote: "距成都约 2h · 老牌观星露营地 · 山脊开阔避开盆地核心光害", lat: 31.3700, lon: 103.9600 },
   { name: "都江堰赵公山观景平台", category: "近郊山地", accessNote: "距成都 1.5h · 经典云海星空徒步露营点 · 避开主城光害", lat: 30.8667, lon: 103.5500 },
   { name: "都江堰龙池高山营地", category: "近郊山地", accessNote: "距成都 1.5–2h · 自然保护区外围 · 生态好光害低", lat: 31.0167, lon: 103.5333 },
   { name: "彭州九峰山 / 龙门山镇", category: "近郊山地", accessNote: "距成都 1.5h · 避开盆地核心光害 · 适合周末夜拍", lat: 31.2689, lon: 103.7812 },
   { name: "崇州鸡冠山暗夜营地", category: "山地观星", accessNote: "距成都 2h · 崇州最高峰周边 · 原始森林低光害", lat: 30.7833, lon: 103.2667 },
+  { name: "崇州琉璃坝", category: "高山草甸", accessNote: "文井江镇高山盆地 · 海拔 1200–1900m · 冷杉林草甸暗夜优良 · 夏季可见银河", lat: 30.8050, lon: 103.3750 },
+  { name: "崇州大坪村都统岩 (将军墓观景台)", category: "山地观景台", accessNote: "文井江镇李家岩水库旁 · 海拔 1450–1700m · 360° 视野俯瞰平原与繁星", lat: 30.7650, lon: 103.4000 },
+  { name: "崇州三郎九龙沟", category: "峡谷暗夜", accessNote: "龙门山中段原始森林溪谷 · 空气通透适合露营 · 建议选开阔台地观星", lat: 30.8368, lon: 103.4483 },
+  { name: "崇州街子凤栖山", category: "近郊山地", accessNote: "街子古镇旁海拔 900–1200m · 山顶露营配套成熟 · 星空与平原夜景同框", lat: 30.8172, lon: 103.5236 },
+  { name: "崇州无根山 / 白塔湖", category: "浅丘湖畔", accessNote: "道明镇白塔湖至公议浅丘带 · 距崇州城区 30 分钟 · 茶山湖畔适合入门观星", lat: 30.6800, lon: 103.5950 },
+  { name: "大邑雾中山 (普照寺山脊)", category: "山地观星", accessNote: "紧邻崇州西南 · 海拔最高 1628m · 古寺茶山幽静低光害", lat: 30.6919, lon: 103.3581 },
+  { name: "大邑鹤鸣山", category: "山地观星", accessNote: "崇州大邑交界 · 海拔 600–1300m · 半山茶园与山脊视野开阔 · 车程友好", lat: 30.6377, lon: 103.4030 },
+  { name: "大邑斜源古镇后山 (崇大路沿线)", category: "暗夜乡村", accessNote: "崇大路穿行带 · 半山腰茶田民居与竹海前景 · 小众低空银河机位", lat: 30.6210, lon: 103.3370 },
+  { name: "大邑花水湾高山段", category: "高山暗夜", accessNote: "崇州鸡冠山正南侧 · 沿盘山路延伸高海拔暗夜带 · 易遇云海星空", lat: 30.5549, lon: 103.2528 },
   { name: "大邑西岭雪山日月坪", category: "高山观景台", accessNote: "距成都 2–2.5h · 海拔 3200m · 高于盆地低云层", lat: 30.6833, lon: 103.2833 },
   { name: "邛崃天台山正天台", category: "山地观星", accessNote: "距成都 2h · 海拔 1400–1800m · 夏季萤火虫与星空兼得", lat: 30.4100, lon: 103.1400 },
   { name: "汶川卧龙甘海子草甸", category: "高山草甸", accessNote: "距成都 2.5h · 海拔 2500m · 群山环抱低光害", lat: 31.1500, lon: 103.0300 },
+  { name: "汶川萝卜寨", category: "高山暗夜", accessNote: "海拔 2000m · 距成都 2.5h · 俯瞰岷江峡谷 · 古羌寨前景与繁星", lat: 31.5006, lon: 103.6669 },
+  { name: "茂县九鼎山太子岭", category: "高山草甸", accessNote: "海拔 2750–3500m · 距成都约 3h · 高山草甸与经幡前景 · 银河清晰", lat: 31.5706, lon: 103.7247 },
   { name: "理县浮云牧场", category: "高山暗夜", accessNote: "距成都 2.5h · 海拔 2600m · 云海与星空同框 · 住宿便利", lat: 31.4200, lon: 103.4700 },
   { name: "理县孟屯河谷 (高桥沟)", category: "峡谷暗夜", accessNote: "距成都 3h · 成熟高原露营谷地 · 视野纯净", lat: 31.5500, lon: 103.3500 },
   { name: "洪雅瓦屋山 / 雅女湖", category: "山地湖畔", accessNote: "成都西南 2.5h · 山区光害低 · 湖景倒影开阔", lat: 29.6889, lon: 102.9522 },
@@ -97,17 +115,26 @@ const CURATED_SPOTS: CuratedSpot[] = [
   { name: "甘孜巴朗山垭口 (熊猫王国之巅)", category: "高山垭口", accessNote: "海拔 4480m · 柏油国道直达 · 川西顶级暗夜与云海", lat: 30.9035, lon: 102.8992 },
   { name: "四姑娘山猫鼻梁观景台", category: "高山观景台", accessNote: "海拔 3500m · 正对幺妹峰 · 国道停车即拍", lat: 30.9612, lon: 102.8256 },
   { name: "雅安达瓦更扎观景台", category: "高山观景台", accessNote: "海拔 3866m · 360° 雪山银河云海 · 极高透明度", lat: 30.6778, lon: 102.6339 },
+  { name: "雅安宝兴神木垒", category: "峡谷暗夜", accessNote: "达瓦更扎山脚海拔 3000m · 原始冷杉林草甸 · 低高反暗夜露营备选", lat: 30.6758, lon: 102.6764 },
   { name: "雅安汉源轿顶山", category: "高山观景台", accessNote: "海拔 3552m · 大相岭顶级暗夜平台 · 云少空气干爽", lat: 29.4000, lon: 102.8700 },
   { name: "理县毕棚沟 / 鹧鸪山垭口", category: "高山垭口", accessNote: "海拔 4000m · 成都西北方向 · 高原晴夜率远高于盆地", lat: 31.8425, lon: 102.6712 },
   { name: "雅安牛背山星云营地", category: "高山暗夜", accessNote: "海拔 3666m · 亚洲 360° 观景平台 · 贡嘎雪山银河圣地", lat: 29.7800, lon: 102.2600 },
+  { name: "雅安天全红岩顶 / 光头山", category: "高山观景台", accessNote: "二郎山老川藏线周边 · 海拔 3400m+ · 360° 正对贡嘎云海银河", lat: 29.8400, lon: 102.3100 },
   { name: "泸定华尖山观景台", category: "高山暗夜", accessNote: "海拔 3500m+ · 毗邻牛背山 · 银河拱桥与云海顶级机位", lat: 29.8000, lon: 102.3667 },
   { name: "泸定冷碛四人同", category: "高山暗夜", accessNote: "海拔 3510m · 牛背山姊妹峰 · 山顶平坦适合扎营拍星", lat: 29.5333, lon: 102.2667 },
   { name: "石棉王岗坪星空营地", category: "高山暗夜", accessNote: "海拔 2400–3000m · 正对贡嘎群峰 · 牧云庄营地配套完善", lat: 29.3500, lon: 102.2400 },
+  { name: "凉山冕宁冶勒湖", category: "高原圣湖", accessNote: "海拔 2600m · 森林环绕高原湖泊 · 零高反湖面星空倒影秘境", lat: 28.9136, lon: 102.2047 },
   { name: "康定红海子 (加呷腊)", category: "高原圣湖", accessNote: "海拔 4200m · S434 公路直达 · 湖面雪山星轨倒影", lat: 30.1200, lon: 101.8300 },
   { name: "康定斯丁措", category: "高原圣湖", accessNote: "海拔 4290m · 康定机场旁 · 雅拉雪山星空镜像绝佳", lat: 30.0290, lon: 101.8880 },
   { name: "康定折多山 / 鱼子西", category: "高原观景台", accessNote: "海拔 4100–4298m · 极致 Bortle 1-2 暗夜 · 360° 雪山银河", lat: 30.0300, lon: 101.8500 },
   { name: "康定格底拉姆天空之城", category: "高原观景台", accessNote: "海拔 4200m · 灯塔与贡嘎/雅拉雪山银河拱桥热门机位", lat: 30.0700, lon: 101.5300 },
   { name: "康定塔公草原", category: "高原草原", accessNote: "海拔 3730m · 雅拉雪山与白塔前景 · 视野无遮挡", lat: 30.3300, lon: 101.5800 },
+  { name: "康定八郎生都村", category: "高原观景台", accessNote: "海拔 4200m · 塔公镇山脊 · 人少清净 · 360° 雅拉与贡嘎双雪山银河", lat: 30.3333, lon: 101.5167 },
+  { name: "康定冷嘎措", category: "高原圣湖", accessNote: "海拔 4500m · 贡嘎之眼 · 贡嘎主峰湖面镜面倒影与银河拱桥圣地", lat: 29.4600, lon: 101.6600 },
+  { name: "康定子梅垭口", category: "高山垭口", accessNote: "海拔 4550m · 距贡嘎主峰直线约 5km · 云海雪山银河极具压迫感", lat: 29.4900, lon: 101.7200 },
+  { name: "理塘格聂南坡 (夯达营地)", category: "高原暗夜", accessNote: "海拔 3800–4000m · 正对格聂神山与冰川 · Bortle 1-2 极致暗夜", lat: 29.7500, lon: 99.5833 },
+  { name: "阿坝莲宝叶则", category: "高原暗夜", accessNote: "海拔 4200m+ · 魔界奇峰怪石前景 · 阿坝州顶级深空银河暗夜区", lat: 33.0042, lon: 101.3503 },
+  { name: "若尔盖花湖湿地", category: "高原湿地", accessNote: "海拔 3450m · 草原湿地地平线极低 · 适合银河拱桥与水面倒影", lat: 33.9336, lon: 102.8286 },
   { name: "甘孜稻城海子山 / 亚丁", category: "暗夜保护区", accessNote: "海拔 3700–4400m · 高海拔天文台集群 · 川西顶级暗夜", lat: 29.1333, lon: 100.3000 },
   { name: "重庆武隆仙女山大草原", category: "高山草原", accessNote: "海拔 1900m · 重庆周边最受欢迎避暑观星地 · 柏油路直达", lat: 29.4912, lon: 107.7425 },
   { name: "重庆南川金佛山西坡", category: "高山暗夜", accessNote: "海拔 2000m+ · 距重庆 1.5h · 高于盆地雾霾层", lat: 29.0289, lon: 107.1812 },
@@ -135,7 +162,9 @@ const CURATED_SPOTS: CuratedSpot[] = [
   { name: "当雄念青唐古拉观景台", category: "高原观景台", accessNote: "海拔 4300m · 青藏公路沿线 · 视野无遮挡", lat: 30.3712, lon: 91.0289 },
   { name: "林周县热振寺暗夜谷地", category: "高原暗夜", accessNote: "拉萨北侧 1.5h · 避开拉萨城光害 · 极度安静", lat: 30.3125, lon: 91.5012 },
   { name: "丽江高美古天文台", category: "天文台", accessNote: "海拔 3200m · 云南天文台观测站 · 专业级视宁度", lat: 26.6952, lon: 100.0308 },
+  { name: "云南德钦梅里雪山飞来寺", category: "高原观景台", accessNote: "海拔 3400m · 卡瓦格博峰正对机位 · 雪山银河与日照金山连拍", lat: 28.4400, lon: 98.8800 },
   { name: "昆明轿子雪山 / 东川红土地", category: "高原观景台", accessNote: "海拔 2600m+ · 距昆明 2.5h · 视野壮阔光害低", lat: 26.0125, lon: 103.0589 },
+  { name: "甘肃甘南扎尕那 (仙女滩/光盖山)", category: "高山暗夜", accessNote: "海拔 3000–3300m · 天然石城藏寨前景 · 高原通透暗夜银河", lat: 34.2333, lon: 103.1833 },
   { name: "青海茶卡盐湖暗夜区", category: "盐湖暗夜", accessNote: "天空之镜星空倒影 · 海拔 3059m · Bortle 1-2", lat: 36.7539, lon: 99.0842 },
   { name: "青海湖黑马河 / 二郎剑西岸", category: "高原圣湖", accessNote: "海拔 3200m · 湖面极度开阔 · 极致高原暗夜", lat: 36.7312, lon: 99.7825 },
   { name: "青海冷湖赛什腾山天文基地", category: "天文台", accessNote: "世界级光学天文台址 · 晴夜率与视宁度亚洲顶级", lat: 38.6068, lon: 93.8961 },
@@ -404,7 +433,7 @@ export async function discoverRealCandidateSpots(
     : [[], null] as const;
   const ranked = pool.map((s, i) => {
     const light = lights[i];
-    const darkness = light && light.source !== "ESTIMATED" ? (5 - light.bortle) / 4 : 0;
+    const darkness = light?.bortle != null ? (5 - light.bortle) / 4 : 0;
     const height = Math.min(1, Math.max(0, heights?.[i] ?? 0) / 3000);
     const quality = darkness * (mode === "darksky" ? 48 : 24) + height * 12
       - s.dist / radiusKm * (mode === "nearby" ? 42 : mode === "darksky" ? 3 : 14)
@@ -469,7 +498,7 @@ export async function discoverRealCandidateSpots(
 
     // Sort by darkest VIIRS radiance first!
     const darkestProbes = polarProbes
-      .flatMap((p,i)=>viirsScores[i].source==="ESTIMATED"?[]:[{...p,radiance:viirsScores[i].radiance,bortle:viirsScores[i].bortle}])
+      .flatMap((p,i)=>viirsScores[i].radiance==null?[]:[{...p,radiance:viirsScores[i].radiance!,bortle:viirsScores[i].bortle}])
       .sort((a, b) => a.radiance - b.radiance);
 
     const toGeocode: typeof darkestProbes = [];

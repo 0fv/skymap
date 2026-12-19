@@ -56,17 +56,29 @@ const BORTLE_LABELS: Record<number, string> = {
   9: "Bortle 9 · 城市核心 (极强光害)",
 };
 
-function radianceToBortle(radiance: number): { bortle: number; sqm: number } {
-  // NASA VIIRS Black Marble PNG brightness (0..255) heuristic only, not a calibrated measurement
-  if (radiance < 4) return { bortle: 1, sqm: 21.95 };
-  if (radiance < 12) return { bortle: 2, sqm: 21.75 };
-  if (radiance < 26) return { bortle: 3, sqm: 21.45 };
-  if (radiance < 48) return { bortle: 4, sqm: 20.95 };
-  if (radiance < 78) return { bortle: 5, sqm: 20.15 };
-  if (radiance < 115) return { bortle: 6, sqm: 19.35 };
-  if (radiance < 158) return { bortle: 7, sqm: 18.75 };
-  if (radiance < 205) return { bortle: 8, sqm: 18.2 };
-  return { bortle: 9, sqm: 17.65 };
+// Preserve the old SQM values at the midpoints of the nine PNG brightness
+// bins. Interpolation smooths the estimate; these are not radiometric data.
+const sqmAnchors = [
+  [2, 21.95],
+  [8, 21.75],
+  [19, 21.45],
+  [37, 20.95],
+  [63, 20.15],
+  [96.5, 19.35],
+  [136.5, 18.75],
+  [181.5, 18.2],
+  [230, 17.65],
+] as const;
+
+export function estimateSqm(brightness: number) {
+  if (brightness <= sqmAnchors[0][0]) return sqmAnchors[0][1];
+  for (let i = 1; i < sqmAnchors.length; i++) {
+    const [x1, y1] = sqmAnchors[i];
+    if (brightness > x1) continue;
+    const [x0, y0] = sqmAnchors[i - 1];
+    return y0 + (y1 - y0) * ((brightness - x0) / (x1 - x0));
+  }
+  return sqmAnchors[sqmAnchors.length - 1][1];
 }
 
 type Point = { lat: number; lon: number; sqm?: number };
@@ -75,7 +87,7 @@ async function readLight({ lat, lon }: Point) {
   const { tileX, tileY, px, py } = latLonToTilePixel(lat, lon, TILE_ZOOM);
   const png = await fetchViirsTile(tileX, tileY);
   if (!png || !png.data[(png.width * py + px) * 4 + 3]) return null;
-  return round1(sampleLuminance(png, px, py));
+  return sampleLuminance(png, px, py);
 }
 
 // Sample eight bearings at two distances. Bright pixels are only a proxy for horizon glow.
@@ -93,25 +105,23 @@ export async function sampleLightPollutionBatch<T extends Point>(
                 const values = await Promise.all(
                   [8, 24].map((d) => readLight(destinationPoint(point.lat, point.lon, i * 45, d))),
                 );
-                return values.every((v) => v === null) ? null : Math.max(...values.map((v) => v ?? 0));
+                return values.every((v) => v === null)
+                  ? null
+                  : round1(Math.max(...values.map((v) => v ?? 0)));
               }),
             )
           : undefined;
-      // When tiles are missing use a neutral prior for scoring only, never infer from travel distance.
-      const estimated = radianceToBortle(radiance ?? 64);
-      const sqm = point.sqm ?? estimated.sqm;
-      const bortle =
-        point.sqm == null
-          ? estimated.bortle
-          : 1 + [21.85, 21.6, 21.2, 20.55, 19.75, 19.05, 18.47, 17.92].filter((v) => sqm < v).length;
-      const source = point.sqm != null ? "CALIBRATED" : radiance === null ? "ESTIMATED" : "NASA_VIIRS_TILE";
+      if (radiance === null && point.sqm == null)
+        return { source: "ESTIMATED", sqm: null, bortle: null, radiance: null, label: "光害未知" };
+      const sqm = point.sqm ?? estimateSqm(radiance!);
+      const bortle = 1 + [21.85, 21.6, 21.2, 20.55, 19.75, 19.05, 18.47, 17.92].filter((v) => sqm < v).length;
       return {
-        source,
+        source: point.sqm != null ? "CALIBRATED" : "NASA_VIIRS_TILE",
         bortle,
         sqm,
-        radiance: radiance ?? 64,
+        radiance: radiance == null ? null : round1(radiance),
         directionGlow,
-        label: source === "ESTIMATED" ? "光害未知" : BORTLE_LABELS[bortle],
+        label: BORTLE_LABELS[bortle],
       };
     }),
   );

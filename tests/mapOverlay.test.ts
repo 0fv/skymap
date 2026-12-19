@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import {
   buildSightlineTimeline,
   buildTargetSector,
-  buildTerrainContour,
+  buildTerrainRing,
   compassLabel,
 } from "../src/lib/mapOverlay";
-import { aodObservationDate, aodUrl } from "../src/lib/aod";
+import { aodTimeWindow, snapAodTime } from "../src/lib/aod";
 import { GET as probe } from "../src/app/api/probe/route";
-import { fixture } from "./fixture";
+import { fixture, flatTerrain } from "./fixture";
 import type { CandidateSpot, TimelineSlot } from "../src/lib/types";
 
 function mockSpot(overrides: Partial<CandidateSpot> = {}): CandidateSpot {
@@ -77,39 +77,49 @@ test("never invent a sector from the average azimuth without visible samples", (
   assert.equal(sector, null);
 });
 
-test("buildTerrainContour builds 72-point contour and detects high ridge arcs", () => {
+test("buildTerrainRing segments moderate (5-10°) and high (10°+) ridge arcs on a fixed circle", () => {
   const profile = Array(72).fill(2);
-  // Put a 22-degree ridge around NW (315 deg -> index 63)
+  // Moderate foothills around index 59-60, high ridge around NW (315 deg -> index 63)
+  profile[59] = 6;
+  profile[60] = 8.5;
   profile[61] = 12;
   profile[62] = 18;
   profile[63] = 22.4;
   profile[64] = 15;
   const spot = mockSpot({ horizonDeg: profile });
 
-  const contour = buildTerrainContour(spot, 18, 30);
-  assert.ok(contour);
-  assert.equal(contour.polygon.length, 72);
-  assert.equal(contour.maxAngleDeg, 22.4);
-  assert.equal(contour.maxBearingDeg, 315);
-  assert.equal(contour.maxDirectionLabel, compassLabel(315));
-  assert.equal(contour.highBlocks.length, 1);
-  assert.equal(contour.highBlocks[0].length, 4);
+  const ring = buildTerrainRing(spot, 18);
+  assert.ok(ring);
+  assert.equal(ring.radiusKm, 18);
+  assert.equal(ring.maxAngleDeg, 22.4);
+  assert.equal(ring.maxBearingDeg, 315);
+  assert.equal(ring.maxDirectionLabel, compassLabel(315));
+  assert.equal(ring.arcs.length, 2);
+  assert.equal(ring.arcs[0].severity, "moderate");
+  assert.equal(ring.arcs[0].points.length, 4); // 2 samples + 2 half-step boundary endpoints
+  assert.equal(ring.arcs[1].severity, "high");
+  assert.equal(ring.arcs[1].points.length, 6); // 4 samples + 2 half-step boundary endpoints
+  // Adjacent moderate and high arcs meet seamlessly at the shared boundary
+  assert.deepEqual(ring.arcs[0].points[ring.arcs[0].points.length - 1], ring.arcs[1].points[0]);
 });
 
-test("buildTerrainContour returns null when horizonDeg is unavailable", () => {
-  assert.equal(buildTerrainContour(mockSpot({ horizonDeg: null }), 15), null);
+test("buildTerrainRing returns null when horizonDeg is unavailable", () => {
+  assert.equal(buildTerrainRing(mockSpot({ horizonDeg: null }), 15), null);
 });
 
-test("a high ridge wraps around north, and a lone peak or continuous ring also draws", () => {
+test("terrain ring wraps around north, draws a lone peak arc, and closes a full 360° ring", () => {
   const profile = Array(72).fill(0);
   profile[71] = profile[0] = 18;
-  const contour = () => buildTerrainContour(mockSpot({ horizonDeg: profile }), 18)!;
-  const result = contour();
-  assert.deepEqual(result.highBlocks, [[result.polygon[71], result.polygon[0]]]);
+  const ring = () => buildTerrainRing(mockSpot({ horizonDeg: profile }), 18)!;
+  const wrapped = ring();
+  assert.equal(wrapped.arcs.length, 1);
+  assert.equal(wrapped.arcs[0].severity, "high");
+  assert.equal(wrapped.arcs[0].points.length, 4); // half-step before 71, 71, 0, half-step after 0
   profile[0] = 0;
-  assert.equal(contour().highBlocks[0].length, 3);
+  assert.equal(ring().arcs[0].points.length, 3); // lone peak spans ±0.5 step
   profile.fill(15);
-  assert.equal(contour().highBlocks[0].length, 73);
+  assert.equal(ring().arcs[0].points.length, 73); // full closed ring
+  assert.deepEqual(ring().arcs[0].points[0], ring().arcs[0].points[72]);
 });
 
 test("a change of automatic target or a setting target terminates the previous sector", () => {
@@ -150,20 +160,26 @@ test("the map follows the actual object per slot in all modes, including the inv
     }
   }
   const core = await beijing("targetCode=Sgr%20A*");
-  assert.ok(core.targetPlan!.nightMaxAltitudeDeg < 0);
+  assert.ok(core.targetPlan?.nightMaxAltitudeDeg != null && core.targetPlan.nightMaxAltitudeDeg < 0);
   assert.equal(buildTargetSector(core, 20), null);
 });
 
 test("M42 map requires weather, window and terrain at the selected time, and hides a set moon", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-19T04:00Z") });
-  t.mock.method(globalThis, "fetch", fixture("clear"));
-  const saved = encodeURIComponent(JSON.stringify([{ name: "机位", lat: 39.9042, lon: 116.4074, sqm: 21.7 }]));
-  const s = await beijing("targetCode=M42&customSpots=" + saved);
+  const clear = fixture("clear", 20000);
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => flatTerrain(input) ?? clear(input));
+  const saved = encodeURIComponent(JSON.stringify([{ name: "机位", lat: 39.905, lon: 116.4074, sqm: 21.7 }]));
+  const s: CandidateSpot = (
+    await (
+      await probe(new Request("http://local/?lat=39.905&lon=116.4074&targetCode=M42&customSpots=" + saved))
+    ).json()
+  ).spot;
   const preferred = () => {
     const { frames, preferred } = buildSightlineTimeline(s);
     return frames[preferred];
   };
   assert.ok(s.recommendedStart);
+  s.horizonDeg = null;
   assert.equal(preferred().state, "unknown");
   s.horizonDeg = Array(72).fill(0);
   const { frames } = buildSightlineTimeline(s);
@@ -172,10 +188,24 @@ test("M42 map requires weather, window and terrain at the selected time, and hid
   const f = preferred();
   assert.equal(f.state, "best");
   assert.ok(f.time >= Date.parse(s.recommendedStart!) && f.time < Date.parse(s.recommendedEnd!));
+  const outside = frames.find(
+    (x) =>
+      (x.time < Date.parse(s.recommendedStart!) || x.time >= Date.parse(s.recommendedEnd!)) &&
+      x.score !== null &&
+      x.score >= 55,
+  );
+  assert.ok(outside);
+  assert.equal(outside.state, "usable");
+  assert.equal(outside.reason, "窗口外可拍");
+  const sample = outside.slot.samples.find((p) => p.start <= outside.time && outside.time < p.end)!;
+  const origScore = sample.score;
+  sample.score = 54;
+  assert.equal(buildSightlineTimeline(s).frames.find((x) => x.time === outside.time)!.state, "poor");
+  sample.score = origScore;
   f.slot.clear = false;
   assert.equal(preferred().state, "poor");
   f.slot.clear = true;
-  f.slot.quality.missing.push("高空急流");
+  f.slot.quality.missing.push("80m 风");
   assert.equal(preferred().state, "unknown");
   f.slot.quality.missing.pop();
   s.horizonDeg!.fill(70);
@@ -183,13 +213,41 @@ test("M42 map requires weather, window and terrain at the selected time, and hid
   assert.ok(!buildSightlineTimeline(s).frames.some((f) => f.moonUp));
 });
 
-test("AOD observation date is layer-specific, validated, and pinned to the tile URL", () => {
-  const time = (d: string) =>
-    "<Dimension><ows:Identifier>Time</ows:Identifier><Default>" + d + "</Default></Dimension></Layer>";
-  const layer = "<Layer><ows:Identifier>MODIS_Combined_Value_Added_AOD</ows:Identifier>";
-  const before = "<Layer>" + time("2026-12-19") + layer;
-  assert.equal(aodObservationDate(before + time("2026-12-18")), "2026-12-18");
-  assert.equal(aodObservationDate(before + time("2026-02-31")), null);
-  assert.equal(aodObservationDate(before + "</Layer><Layer>" + time("2026-12-19")), null);
-  assert.match(aodUrl("2026-12-18"), /default\/2026-12-18\//);
+test("CAMS AOD time window is layer-specific, validated, and snapped to 3h forecast steps", () => {
+  const dim = (def: string, range: string) =>
+    `<Dimension name="time" default="${def}" units="ISO8601">${range}</Dimension></Layer>`;
+  const layer = "<Layer><Name>composition_aod550</Name>";
+  const before =
+    "<Layer><Name>aifs-composition_aod550</Name>" +
+    dim("2026-12-19T00:00:00Z", "2026-12-10T00:00:00Z/2026-12-29T00:00:00Z/PT3H") +
+    layer;
+  const win = aodTimeWindow(
+    before + dim("2026-12-19T03:00:00Z", "2026-12-14T03:00:00Z/2026-12-24T00:00:00Z/PT3H"),
+  );
+  assert.deepEqual(win, {
+    defaultTime: "2026-12-19T03:00:00Z",
+    start: "2026-12-14T03:00:00Z",
+    end: "2026-12-24T00:00:00Z",
+    stepMs: 3 * 3600000,
+  });
+  assert.equal(
+    aodTimeWindow(before + dim("2026-02-31T00:00:00Z", "2026-12-14T03:00:00Z/2026-12-24T00:00:00Z/PT3H")),
+    null,
+  );
+  assert.equal(
+    aodTimeWindow(
+      before +
+        "</Layer><Layer>" +
+        dim("2026-12-19T03:00:00Z", "2026-12-14T03:00:00Z/2026-12-24T00:00:00Z/PT3H"),
+    ),
+    null,
+  );
+  assert.deepEqual(snapAodTime(win!, Date.parse("2026-12-19T13:20:00Z")), {
+    time: "2026-12-19T12:00:00Z",
+    clamped: false,
+  });
+  assert.deepEqual(snapAodTime(win!, Date.parse("2026-12-26T00:00:00Z")), {
+    time: "2026-12-24T00:00:00Z",
+    clamped: true,
+  });
 });

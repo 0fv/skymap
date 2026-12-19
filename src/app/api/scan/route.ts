@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { evaluate, rank, recommendable } from "@/lib/forecast";
+import { buildCalendars, evaluate, recommendable } from "@/lib/forecast";
 import { fetchTerrainHorizon } from "@/lib/horizon";
 import { sampleLightPollutionBatch } from "@/lib/lightPollution";
 import { fetchSpaceWeather, getUpcomingMeteorEvents } from "@/lib/spaceWeather";
 import { discoverRealCandidateSpots } from "@/lib/spots";
 import { weatherFor } from "@/lib/weather";
-import { observingDate } from "@/lib/observingDate";
+import { observingDates } from "@/lib/observingDate";
 import { readOptionsAsync } from "@/lib/request";
 import type { ScanResponse } from "@/lib/types";
 export const dynamic = "force-dynamic";
@@ -35,8 +35,6 @@ function buildIrFrames(
   return frames;
 }
 
-const WEEKDAYS_CN = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-
 async function handleScan(request: Request) {
   const {
     lat,
@@ -54,38 +52,18 @@ async function handleScan(request: Request) {
     fetchSpaceWeather(lat),
   ]);
   const [weather, light, horizons] = await Promise.all([
-    weatherFor(grid, now),
+    weatherFor(grid, now, settings.includeAifs),
     sampleLightPollutionBatch(grid, true),
     Promise.all(grid.map((s) => (s.isWater ? null : fetchTerrainHorizon(s.lat, s.lon)))),
   ]);
-  const anchorDates = Array.from({ length: 5 }, (_, day) => observingDate(lat, lon, now, day));
-  const nights = anchorDates.map((anchorDate, day) =>
-    grid
-      .map((site, i) =>
-        evaluate(site, weather[i], light[i], settings, now, day, anchorDate, horizons[i], weather[0]),
-      )
-      .sort(rank),
+  const anchorDates = observingDates(lat, lon, now);
+  const { spots: sortedSpots, fiveNights } = buildCalendars(anchorDates, dayOffset, (anchorDate, day) =>
+    grid.map((site, i) =>
+      evaluate(site, weather[i], light[i], settings, now, day, anchorDate, horizons[i], weather[0]),
+    ),
   );
-  const sortedSpots = nights[dayOffset];
   const bestSpot = sortedSpots.find(recommendable);
   const origin = sortedSpots.find((s) => s.id === "P-00")!;
-  const fiveNights = nights.map((spots, idx) => {
-    const d = anchorDates[idx];
-    const ref = spots[0];
-    const dow = d.getDay();
-    return {
-      dayOffset: idx,
-      dateLabel: String(d.getMonth() + 1).padStart(2, "0") + "/" + String(d.getDate()).padStart(2, "0"),
-      weekdayCn: idx === 0 ? "今夜" : idx === 1 ? "明夜" : WEEKDAYS_CN[dow],
-      isWeekend: dow === 5 || dow === 6,
-      moonIllumPct: ref.moon.illuminationPct,
-      avgCloudPct: ref.consensusCloud ? Math.round(ref.consensusCloud.total) : null,
-      confidence: ref.status === "unavailable" ? null : ref.forecastConfidence,
-      bestScore: ref.status === "unavailable" ? null : ref.scores.total,
-      grade: ref.grade,
-      bestName: recommendable(ref) ? ref.name : null,
-    };
-  });
   let irLayerId = "Himawari_AHI_Band13_Clean_Infrared";
   let irMatrix = "GoogleMapsCompatible_Level6";
   let irSourceName = "HIMAWARI-9 AHI B13 IR (NRT)";

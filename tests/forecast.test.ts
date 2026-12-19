@@ -1,3 +1,4 @@
+import { Observer } from "astronomy-engine";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { GET as scan, POST as scanPost } from "../src/app/api/scan/route";
@@ -9,7 +10,7 @@ import { observingDate, shiftDate } from "../src/lib/observingDate";
 import { parseSpots, readOptions } from "../src/lib/request";
 import { horizonAngleDeg } from "../src/lib/horizon";
 import { computeTargetPlan, recommendedModeForTarget } from "../src/lib/targets";
-import type { CandidateSpot, ScanResponse } from "../src/lib/types";
+import type { CandidateSpot, ScanResponse, SpotForecast } from "../src/lib/types";
 
 const date = new Date("2026-12-19T04:00Z");
 const request = (query: string) => new Request("http://local/?" + query);
@@ -26,10 +27,72 @@ test("pre-dawn in Beijing and DST in New York use local observing dates", () => 
   const ny = observingDate(40.71, -74, new Date("2026-03-07T18:00Z"), 0);
   assert.equal(+shiftDate(ny, 1) - +ny, 23 * 3600000);
 });
+test("local moon events match the Dec 19–20 observing night at each site", () => {
+  // Local almanac times, e.g. https://www.timeanddate.com/moon/china/beijing?month=12&year=2026
+  for (const [lat, lon, rise, set] of [
+    [39.9042, 116.4074, "2026-12-19T12:53+08:00", "2026-12-20T02:55+08:00"],
+    [31.2304, 121.4737, "2026-12-19T12:44+08:00", "2026-12-20T02:18+08:00"],
+    [35.6762, 139.6503, "2026-12-19T12:24+09:00", "2026-12-20T02:10+09:00"],
+  ] as const) {
+    const { moon } = computeAstronomy(lat, lon, observingDate(lat, lon, date, 0));
+    assert.ok(moon.moonrise && Math.abs(Date.parse(moon.moonrise) - Date.parse(rise)) < 60000);
+    assert.ok(moon.moonset && Math.abs(Date.parse(moon.moonset) - Date.parse(set)) < 60000);
+  }
+});
+test("moon events stay inside the local noon-to-noon window even when one is absent", () => {
+  const beijing = observingDate(39.9042, 116.4074, date, -3);
+  const { moon } = computeAstronomy(39.9042, 116.4074, beijing);
+  assert.equal(moon.moonrise, null);
+  assert.ok(moon.moonset?.startsWith("2026-12-16T15:35"));
+
+  // This moonset is in the extra hour of a 25-hour observing day.
+  const ny = observingDate(40.71, -74, new Date("2039-11-05T18:00Z"), 0);
+  const { moonset } = computeAstronomy(40.71, -74, ny).moon;
+  assert.ok(moonset && Date.parse(moonset) > +ny + 86400000 && Date.parse(moonset) < +shiftDate(ny, 1));
+});
 test("polar summer has no manufactured night", () => {
   const a = computeAstronomy(69.65, 18.96, observingDate(69.65, 18.96, new Date("2026-06-21T09:00Z"), 0));
   assert.equal(a.twilight.darkHours, 0);
   assert.equal(a.twilight.astronomicalDawn, null);
+  assert.equal(a.moon.nightMaxAltitudeDeg, null);
+  assert.equal(a.moon.nightAvgAltitudeDeg, null);
+});
+test("lunar age is elapsed time since new moon, and the target plan uses the full dark night", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-19T18:00Z") });
+  t.mock.method(globalThis, "fetch", fixture("clear"));
+  const spot: CandidateSpot = (await (await probe(request("lat=39.9042&lon=116.4074&targetCode=MOON"))).json()).spot;
+  // https://www.hko.gov.hk/en/gts/astron2026/files/2026cal12.pdf
+  const age = (Date.parse(spot.moon.referenceTime) - Date.parse("2026-12-09T08:52+08:00")) / 86400000;
+  assert.ok(spot.moon.ageDays != null && Math.abs(spot.moon.ageDays - age) < 0.051);
+  assert.equal(spot.moon.illuminationPct, 75);
+  assert.equal(spot.targetPlan?.nightMaxAltitudeDeg, spot.moon.nightMaxAltitudeDeg);
+  assert.ok(spot.targetPlan?.transitTime?.startsWith("2026-12-19T11:47"));
+  assert.ok(spot.timeline.every((slot) => Date.parse(slot.start) >= Date.now()));
+});
+test("no artificial noon transit or daytime peak in a lunar plan", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-08T04:00Z") });
+  t.mock.method(globalThis, "fetch", fixture("clear"));
+  const beijing: CandidateSpot = (await (await probe(request("lat=39.9042&lon=116.4074&targetCode=MOON"))).json()).spot;
+  assert.equal(beijing.targetPlan?.transitTime, null);
+  assert.equal(beijing.targetPlan?.transitAltitudeDeg, null);
+  t.mock.timers.setTime(Date.parse("2027-06-21T09:00Z"));
+  const polar: CandidateSpot = (await (await probe(request("lat=69.65&lon=18.96&targetCode=MOON"))).json()).spot;
+  assert.equal(polar.targetPlan?.nightPeakTime, null);
+  assert.equal(polar.targetPlan?.nightMaxAltitudeDeg, null);
+  assert.equal(polar.targetPlan?.avgAzimuthDeg, null);
+});
+test("a map probe after dawn retains the night shown on the calendar", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-19T22:05Z") });
+  t.mock.method(globalThis, "fetch", fixture("clear"));
+  const query = "lat=39.9&lon=116.4&originLat=39.9042&originLon=116.4074";
+  const previous: SpotForecast = (await (await probe(request(query + "&scanTimestamp=2026-12-19T21:45Z"))).json()).spot;
+  const fresh: CandidateSpot = (await (await probe(request(query))).json()).spot;
+  assert.ok(previous.moon.moonrise?.startsWith("2026-12-19"));
+  assert.equal(previous.timeline.length, 0);
+  assert.deepEqual(previous.fiveNights.map((n) => n.dateLabel), ["12/19", "12/20", "12/21", "12/22", "12/23"]);
+  assert.equal(previous.fiveNights[0].bestScore, null);
+  assert.equal(previous.fiveNights[1].moonIllumPct, fresh.moon.illuminationPct);
+  assert.ok(fresh.moon.moonrise?.startsWith("2026-12-20"));
 });
 test("gaps and split moonless intervals are never joined", () => {
   assert.deepEqual(
@@ -56,20 +119,34 @@ test("cache coalesces simultaneous requests and retries failures", async () => {
   assert.equal(await cache("a", load), 2);
 });
 
-import { fixture, type Scenario } from "./fixture";
+import { fixture, flatTerrain, type Scenario } from "./fixture";
 const scenarios: Scenario[] = ["rain", "cloud", "missing", "one", "outage", "clear", "noRainData"];
 for (const [index, scenario] of scenarios.entries()) {
   test("scan/probe " + scenario, async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: date });
     t.mock.method(globalThis, "fetch", fixture(scenario));
-    const query = "lat=" + (39.9 + index / 100) + "&lon=116.4&radius=120";
+    const lat = 39.9 + index / 100;
+    const query =
+      "lat=" +
+      lat +
+      "&lon=116.4&radius=120&customSpots=" +
+      encodeURIComponent(JSON.stringify([{ name: "测试", lat, lon: 116.4, sqm: 21.7 }]));
     const read = async (day: number): Promise<ScanResponse> =>
       (await scan(request(query + "&day=" + day))).json();
     const first = await read(0);
     const later = await read(3);
     assert.deepEqual(first.fiveNights, later.fiveNights);
     const site = later.spots.find((s) => s.id === "P-00")!;
-    const point: CandidateSpot = (await (await probe(request(query + "&day=3"))).json()).spot;
+    const point: SpotForecast = (await (await probe(request(query + "&day=3"))).json()).spot;
+    assert.equal(point.fiveNights.length, 5);
+    assert.equal(point.fiveNights[3].bestScore, point.scores.total);
+    assert.equal(point.fiveNights[3].tier, point.tier);
+    assert.equal(point.fiveNights[3].target, point.target);
+    assert.equal(point.fiveNights[3].moonIllumPct, point.moon.illuminationPct);
+    assert.deepEqual(
+      point.fiveNights.map(({ bestName, ...rest }) => ({ ...rest, recommended: !!bestName })),
+      site.fiveNights.map(({ bestName, ...rest }) => ({ ...rest, recommended: !!bestName })),
+    );
     assert.deepEqual(site.scores, point.scores);
     assert.equal(site.bestClearStart, point.bestClearStart);
     if (["missing", "outage", "noRainData"].includes(scenario)) {
@@ -85,7 +162,8 @@ for (const [index, scenario] of scenarios.entries()) {
     }
     if (scenario === "rain") {
       assert.equal(point.atmosphere.precipProbPct, 100);
-      assert.ok(first.fiveNights[0].bestScore! > first.fiveNights[3].bestScore!);
+      assert.ok(first.fiveNights[0].bestScore! > 0);
+      assert.equal(first.fiveNights[3].bestScore, null);
     }
     if (scenario === "one") {
       assert.equal(point.modelAgreementPct, null);
@@ -100,7 +178,7 @@ for (const [index, scenario] of scenarios.entries()) {
       const winter: CandidateSpot = (await (await probe(request(query + "&targetMode=milkyway"))).json())
         .spot;
       assert.equal(winter.recommendedStart, null);
-      assert.equal(winter.scores.total, 0);
+      assert.equal(winter.scores.total, null);
       const saved = encodeURIComponent(
         JSON.stringify([{ name: "local", lat: point.lat, lon: point.lon, sqm: 21.7 }]),
       );
@@ -112,19 +190,13 @@ for (const [index, scenario] of scenarios.entries()) {
   });
 }
 
-test("the target catalog keeps its indices across all modes", async () => {
-  const { skyAt } = await import("../src/lib/targets");
-  for (const month of [0, 3, 6, 9]) {
-    const date = new Date(Date.UTC(2026, month, 12, 15));
-    const targets = computeAstronomy(39.9, 116.4, observingDate(39.9, 116.4, date, 0)).recommendedTargets;
-    for (const mode of ["deepsky", "milkyway", "planetary", "meteor"] as const) {
-      const sky = skyAt(39.9, 116.4, date, mode, targets);
-      assert.deepEqual(
-        sky.catalog.map((t) => t.name),
-        targets.map((t) => t.code),
-      );
-      assert.ok(Number.isFinite(sky.factor) && Number.isFinite(sky.altitude));
-    }
+test("every automatic target has a stable selectable catalog ID and a position", async () => {
+  const { TARGET_CATALOG, trackPosition, findCatalogTarget } = await import("../src/lib/targets");
+
+  for (const item of TARGET_CATALOG) {
+    assert.equal(findCatalogTarget(item.code), item);
+    assert.ok(Number.isFinite(trackPosition(item.code, date, new Observer(39.9, 116.4, 0)).altitude));
+    assert.ok(recommendedModeForTarget(item.code));
   }
 });
 test("a cached scan still calculates independent daily winners", async (t) => {
@@ -132,6 +204,8 @@ test("a cached scan still calculates independent daily winners", async (t) => {
   const raw = fixture("clear");
   let calls = 0;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const terrain = flatTerrain(input);
+    if (terrain) return terrain;
     const res = await raw(input);
     if (!res.ok) return res;
     calls++;
@@ -151,6 +225,19 @@ test("a cached scan still calculates independent daily winners", async (t) => {
   assert.equal(later.bestSpotId, "P-01");
   assert.deepEqual(data.fiveNights, later.fiveNights);
   assert.equal(data.fiveNights[1].bestName, later.spots[0].name);
+
+  // Rankings reverse overnight. A locked site must keep its own cloudy night.
+  const origin = data.spots.find((s) => s.id === "P-00")!;
+  const tomorrow = later.spots.find((s) => s.id === origin.id)!;
+  assert.deepEqual(origin.fiveNights, tomorrow.fiveNights);
+  assert.deepEqual(origin.fiveNights[0], data.fiveNights[0]);
+  assert.equal(origin.fiveNights[1].avgCloudPct, 100);
+  assert.equal(origin.fiveNights[1].bestScore, null);
+  assert.equal(origin.fiveNights[1].bestName, null);
+  assert.equal(origin.fiveNights[1].target, tomorrow.target);
+  assert.equal(origin.fiveNights[1].confidence, tomorrow.forecastConfidence);
+  assert.equal(data.fiveNights[1].avgCloudPct, 0);
+  assert.deepEqual(data.fiveNights[1], later.spots[0].fiveNights[1]);
 });
 
 test("pre-dawn scan anchors all spots to the origin observing date", async (t) => {
@@ -185,11 +272,11 @@ test("missing cloud cover does not discard valid precipitation data", async (t) 
     }
     return Response.json(payload);
   });
-  const point: CandidateSpot = (
-    await (await probe(request("lat=39.77&lon=116.31&radius=120"))).json()
-  ).spot;
-  assert.equal(point.atmosphere.precipProbPct, 100);
-  assert.equal(point.ecmwf.magiVote, "ABORT");
+  const point: CandidateSpot = (await (await probe(request("lat=39.77&lon=116.31&radius=120"))).json()).spot;
+  assert.equal(point.atmosphere.precipProbPct, 0);
+  assert.equal(point.ecmwf.summary?.maxPrecipProb, 100);
+  assert.equal(point.ecmwf.magiVote, "CAUTION");
+  assert.equal(point.timeline[0].quality.modelCount, 3);
   assert.equal(point.recommendedStart, null);
 });
 
@@ -216,9 +303,7 @@ test("opposite-phase hourly cloud cover yields low model agreement, not 100%", a
     }
     return Response.json(payload);
   });
-  const point: CandidateSpot = (
-    await (await probe(request("lat=39.66&lon=116.22&radius=120"))).json()
-  ).spot;
+  const point: CandidateSpot = (await (await probe(request("lat=39.66&lon=116.22&radius=120"))).json()).spot;
   assert.ok(point.modelAgreementPct !== null && point.modelAgreementPct < 45);
 });
 
@@ -252,7 +337,7 @@ test("POST scan enforces strict radius and preserves water-spot unavailable stat
   assert.equal(water.recommendedStart, null);
 });
 
-test("single-hour atmosphere data does not pass coverage check", async (t) => {
+test("a single hour with wind data cannot fill other hours", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: date });
   const raw = fixture("clear");
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
@@ -264,7 +349,7 @@ test("single-hour atmosphere data does not pass coverage check", async (t) => {
     for (const loc of locs) {
       let kept = false;
       loc.hourly.wind_speed_10m = loc.hourly.time.map((ts: string) => {
-        if (!kept && ts.endsWith("14:00")) {
+        if (!kept && ts === "2026-12-19T14:00") {
           kept = true;
           return 5;
         }
@@ -273,72 +358,31 @@ test("single-hour atmosphere data does not pass coverage check", async (t) => {
     }
     return Response.json(payload);
   });
-  const point: CandidateSpot = (
-    await (await probe(request("lat=39.55&lon=116.15&radius=120"))).json()
-  ).spot;
-  assert.equal(point.status, "limited");
-  assert.equal(point.reason, "风、湿度或透明度资料不足");
+  const point: CandidateSpot = (await (await probe(request("lat=39.55&lon=116.15&radius=120"))).json()).spot;
+  assert.equal(point.status, "unavailable");
+  assert.equal(point.timeline.filter((p) => !p.quality.missing.includes("地面风")).length, 1);
+  assert.ok(point.timeline.every((p) => p.score === null));
 });
 
-test("strategy switching differentiates balanced, darksky, and nearby across all target modes", async () => {
-  const { scoreCandidateSpot } = await import("../src/lib/scoring");
-  const base = {
-    consensusCloud: { total: 5, low: 0, mid: 0, high: 5 },
-    modelAgreementPct: 95,
-    bestClearHours: 6,
-    bestWindowAvgEffCloud: 3,
-    lightPollution: { bortle: 2, sqm: 21.8, radiance: 0.2, label: "B2", source: "NASA_VIIRS_TILE" as const },
-    atmosphere: {
-      aod: 0.1,
-      pm25: 8,
-      visibilityKm: 25,
-      humidityPct: 55,
-      dewSpreadC: 6,
-      windSpeed10m: 6,
-      windShear: 4,
-      jetStreamKmh: 50,
-      seeingIndex: 4.5,
-      transparencyIndex: 4.8,
-      tempC: 2,
-      precipProbPct: 0,
-    },
-    moon: {
-      fraction: 0.02,
-      illuminationPct: 2,
-      phase: 0.01,
-      phaseNameCn: "新月",
-      phaseNameEn: "NEW MOON",
-      ageDays: 0.3,
-      altitudeDeg: -20,
-      azimuthDeg: 180,
-      nightMaxAltitudeDeg: -10,
-      nightAvgAltitudeDeg: -20,
-      moonrise: null,
-      moonset: null,
-      moonlessStart: null,
-      moonlessEnd: null,
-      moonlessWindow: "全夜无月",
-      moonlessFraction: 1,
-      interferenceScore: 100,
-    },
-    elevationM: 1200,
-    distanceKm: 110,
-    radiusKm: 120,
-    targetFactor: 1,
-  };
-  for (const targetMode of ["deepsky", "milkyway", "planetary", "meteor"] as const) {
-    const dark = scoreCandidateSpot({ ...base, mode: "darksky", targetMode }).scores.total;
-    const bal = scoreCandidateSpot({ ...base, mode: "balanced", targetMode }).scores.total;
-    const near = scoreCandidateSpot({ ...base, mode: "nearby", targetMode }).scores.total;
-    assert.ok(dark > bal && bal > near, `${targetMode}: expected ${dark} > ${bal} > ${near}`);
-  }
+test("strategy changes travel cost independently of quality", async () => {
+  const { computeRankScore } = await import("../src/lib/scoring");
+  assert.equal(computeRankScore(87, 60, "darksky"), 87);
+  assert.equal(computeRankScore(87, 60, "balanced"), 83);
+  assert.equal(computeRankScore(87, 60, "nearby"), 75);
 });
 
 test("per-model stargazing summary, pro clear sky clock, and custom target plan work end-to-end", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: date });
   t.mock.method(globalThis, "fetch", fixture("clear"));
   const point: CandidateSpot = (
-    await (await probe(request("lat=39.9042&lon=116.4074&radius=120&targetCode=M31"))).json()
+    await (
+      await probe(
+        request(
+          "lat=39.9042&lon=116.4074&radius=120&targetCode=M31&customSpots=" +
+            encodeURIComponent(JSON.stringify([{ name: "local", lat: 39.9042, lon: 116.4074, sqm: 21.7 }])),
+        ),
+      )
+    ).json()
   ).spot;
   assert.ok(point.ecmwf.summary && point.ecmwf.summary.stargazingIndex !== null);
   assert.ok(point.aifs.summary && point.aifs.summary.stargazingIndex !== null);
@@ -350,7 +394,7 @@ test("per-model stargazing summary, pro clear sky clock, and custom target plan 
   assert.ok(point.timeline[0].modelScores?.ecmwf !== undefined);
   assert.ok(point.targetPlan);
   assert.equal(point.targetPlan.code, "M31");
-  assert.ok(point.targetPlan.maxAltitudeDeg > 40);
+  assert.ok(point.targetPlan.maxAltitudeDeg != null && point.targetPlan.maxAltitudeDeg > 40);
   assert.ok(point.targetPlan.transitTime !== null);
   assert.ok(point.targetPlan.observableHours > 0);
 });
@@ -387,12 +431,24 @@ test("ECMWF independent score and hourly pro-clock data are isolated from ICON/G
   };
 
   t.mock.method(globalThis, "fetch", makeMock(0));
-  const allClear: CandidateSpot = (await (await probe(request("lat=39.81&lon=116.31"))).json()).spot;
+  const allClear: CandidateSpot = (
+    await (await probe(request("lat=39.8101&lon=116.31&targetCode=MOON"))).json()
+  ).spot;
 
   t.mock.method(globalThis, "fetch", makeMock(100));
-  const othersOvercast: CandidateSpot = (await (await probe(request("lat=39.82&lon=116.31"))).json()).spot;
+  const othersOvercast: CandidateSpot = (
+    await (await probe(request("lat=39.8102&lon=116.31&targetCode=MOON"))).json()
+  ).spot;
 
-  assert.equal(allClear.ecmwf.summary?.stargazingIndex, othersOvercast.ecmwf.summary?.stargazingIndex);
+  assert.ok(allClear.ecmwf.summary?.stargazingIndex);
+  assert.equal(allClear.targetPlan?.riseTime, allClear.moon.moonrise);
+  assert.equal(allClear.targetPlan?.setTime, allClear.moon.moonset);
+  assert.equal(othersOvercast.scores.total, null);
+  assert.equal(othersOvercast.ecmwf.summary?.stargazingIndex, null); // No common window to compare.
+  assert.deepEqual(
+    allClear.timeline.map((s) => s.modelScores?.ecmwf),
+    othersOvercast.timeline.map((s) => s.modelScores?.ecmwf),
+  );
   assert.equal(othersOvercast.timeline[0].models?.ecmwf?.cloudLow, 0);
   assert.equal(othersOvercast.timeline[0].models?.icon?.cloudLow, 100);
   assert.equal(othersOvercast.timeline[0].models?.gfs?.cloudLow, 100);
@@ -415,7 +471,7 @@ test("missing precipitation hours break single-model clear windows instead of as
         cloud_cover_low: hours.map(() => 0),
         cloud_cover_mid: hours.map(() => 0),
         cloud_cover_high: hours.map(() => 0),
-        precipitation_probability: hours.map((i) => (i >= 14 && i <= 17 ? null : 0)),
+        precipitation_probability: hours.map((i) => (i >= 15 && i <= 18 ? null : 0)),
         visibility: hours.map(() => (model === "gfs_seamless" ? 13600 : null)),
         temperature_2m: hours.map(() => 12),
         dew_point_2m: hours.map(() => 3),
@@ -463,13 +519,12 @@ test("water origin (via originIsWater or saved water spot) is never recommended 
 test("target plan separates true 24h transit from astronomical dark-night peak altitude", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: date });
   t.mock.method(globalThis, "fetch", fixture("clear"));
-  const m57: CandidateSpot = (
-    await (await probe(request("lat=39.9042&lon=116.4074&targetCode=M57"))).json()
-  ).spot;
+  const m57: CandidateSpot = (await (await probe(request("lat=39.9042&lon=116.4074&targetCode=M57"))).json())
+    .spot;
   assert.ok(m57.targetPlan);
   // On Dec 19 in Beijing, M57 transits near midday (~83 deg), while dark-night peak is near dusk (~28 deg).
-  assert.ok(m57.targetPlan.transitAltitudeDeg > 75);
-  assert.ok(m57.targetPlan.nightMaxAltitudeDeg < 45);
+  assert.ok(m57.targetPlan.transitAltitudeDeg != null && m57.targetPlan.transitAltitudeDeg > 75);
+  assert.ok(m57.targetPlan.nightMaxAltitudeDeg != null && m57.targetPlan.nightMaxAltitudeDeg < 45);
   assert.notEqual(m57.targetPlan.transitTime, m57.targetPlan.nightPeakTime);
 });
 
@@ -484,12 +539,19 @@ test("recommendedModeForTarget maps deep-sky, milkyway, and solar-system targets
 test("hourly moonSep & azimuth are populated and terrain horizon obstruction restricts observable hours", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: date });
   t.mock.method(globalThis, "fetch", fixture("clear"));
-  const point: CandidateSpot = (
-    await (await probe(request("lat=39.84&lon=116.34&targetCode=M42"))).json()
-  ).spot;
+  const point: CandidateSpot = (await (await probe(request("lat=39.84&lon=116.34&targetCode=M42"))).json())
+    .spot;
   assert.ok(point.timeline.length > 0);
-  assert.ok(point.timeline.every((slot) => typeof slot.azimuth === "number" && slot.azimuth >= 0 && slot.azimuth <= 360));
-  assert.ok(point.timeline.some((slot) => typeof slot.moonSep === "number" && slot.moonSep >= 0 && slot.moonSep <= 180));
+  assert.ok(
+    point.timeline.every(
+      (slot) => typeof slot.azimuth === "number" && slot.azimuth >= 0 && slot.azimuth <= 360,
+    ),
+  );
+  assert.ok(
+    point.timeline.some(
+      (slot) => typeof slot.moonSep === "number" && slot.moonSep >= 0 && slot.moonSep <= 180,
+    ),
+  );
 
   // Verify geometric horizon elevation angle math (500m ridge at 1.5km ≈ 18.4 deg)
   assert.equal(horizonAngleDeg(100, 100, 5), 0);
@@ -539,11 +601,17 @@ test("IFS gaps remain missing when the other three models disagree about rain an
     for (let i = 0; i < h.time.length; i++) {
       if (h.time[i] < "2026-12-19T14" || h.time[i] >= "2026-12-19T18") continue;
       if (model === "ecmwf_ifs025") {
-        for (const k of ["precipitation_probability", "relative_humidity_2m", "wind_speed_10m", "wind_speed_250hPa", "cloud_cover_low"]) {
+        for (const k of [
+          "relative_humidity_2m",
+          "wind_speed_10m",
+          "wind_speed_250hPa",
+          "cloud_cover_low",
+        ]) {
           h[k][i] = null;
         }
+        h.precipitation_probability[i + 1] = null;
       } else if (rainy) {
-        h.precipitation_probability[i] = 90;
+        h.precipitation_probability[i + 1] = 90;
         h.wind_speed_10m[i] = 70;
         h.relative_humidity_2m[i] = 98;
       }
@@ -563,6 +631,13 @@ test("IFS gaps remain missing when the other three models disagree about rain an
   assert.equal(wet.atmosphere.precipProbPct, 90);
   const gap = wet.timeline.find((s) => s.start.includes("T14:00"))?.models?.ecmwf;
   assert.ok(gap?.missingPrecip);
-  for (const field of ["precipProb", "score", "windSpeed10m", "jetStreamKmh", "humidity", "cloudLow"] as const)
+  for (const field of [
+    "precipProb",
+    "score",
+    "windSpeed10m",
+    "jetStreamKmh",
+    "humidity",
+    "cloudLow",
+  ] as const)
     assert.equal(gap[field], null);
 });

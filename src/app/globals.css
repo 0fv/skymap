@@ -28,18 +28,12 @@ body {
 }
 
 .eva-aod-layer {
-  mix-blend-mode: screen;
-  filter: saturate(1.15) contrast(1.12);
+  filter: saturate(1.1) contrast(1.08);
 }
 
 .eva-ir-sat-layer {
   mix-blend-mode: screen;
   filter: contrast(1.18) saturate(0.85);
-}
-
-.eva-labels-layer {
-  pointer-events: none;
-  filter: brightness(1.08) contrast(1.1);
 }
 
 /* Always display X-axis time labels on both Line and Bar charts in NERV Original theme */
@@ -665,12 +659,59 @@ body {
 }
 .map-time button:hover { color: var(--eu-accent); }
 .map-time button:disabled { opacity: .4; cursor: default; }
-.map-bearing {
+.map-bearing, .map-ridge {
   width: max-content;
   transform: translate(-50%,-50%);
   background: rgba(6,4,5,.92);
   border: 1px solid currentColor;
   font: 600 11px/1.6 var(--eva-mono), monospace;
   padding: 1px 5px;
+  pointer-events: none;
+}
+
+.map-site-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 7px 12px;
+  background: var(--eu-surface-2);
+  border-bottom: 1px solid var(--eu-border-soft);
+  color: var(--eu-ink);
+  font: 12px/1.5 var(--eva-mono), monospace;
+  overflow-wrap: anywhere;
+}
+.map-site-summary strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.map-site-dot, .map-selected span {
+  display: block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid #fff;
+}
+.map-selected span {
+  margin: 8px;
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+  box-shadow: 0 0 0 2px #100d0e, 0 0 0 5px #ffffff38;
+}
+.map-ridge {
+  color: #ff736b;
+  font-size: 10px;
+}
+.map-leader {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 1px;
+  background: currentColor;
+  transform-origin: left center;
   pointer-events: none;
 }

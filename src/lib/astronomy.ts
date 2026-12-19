@@ -1,6 +1,9 @@
 import { TZDate } from "@date-fns/tz";
-import { shiftDate } from "./observingDate";
-import SunCalc from "suncalc";
+import {
+  Body, Equator, EquatorFromVector, Horizon, Illumination, MoonPhase, Observer,
+  RotateVector, Rotation_EQJ_EQD, SearchAltitude, SearchMoonPhase, SearchRiseSet, Spherical, VectorFromSphere,
+} from "astronomy-engine";
+import { isAstronomicalNight, shiftDate } from "./observingDate";
 import type { MoonInfo, SkyTarget, TwilightWindow } from "./types";
 import { clamp, round1 } from "./utils";
 
@@ -16,47 +19,33 @@ const PHASE_NAMES: Array<{ max: number; cn: string; en: string }> = [
   { max: 1.01, cn: "新月", en: "NEW MOON" },
 ];
 
-function validIso(d: Date | undefined | null): string | null {
-  if (!d || Number.isNaN(d.getTime())) return null;
-  return d.toISOString();
+export const GALACTIC_CENTER = { raHours: 17.761, decDeg: -29.008 };
+
+// OpenNGC coordinates are J2000. Horizon and local sidereal time use the
+// true equator and equinox of the observation date (precession and nutation).
+export function catalogEquator(date: Date, raHours: number, decDeg: number) {
+  const vector = VectorFromSphere(new Spherical(decDeg, 15 * raHours, 1), date);
+  return EquatorFromVector(RotateVector(Rotation_EQJ_EQD(date), vector));
 }
 
-/**
- * Compute approximate peak altitude of Galactic Center (Sgr A*: RA 17h45m40s, Dec -29°00')
- * during tonight's astronomical dark window.
- */
-function computeMilkyWayCore(lat: number, lon: number, nightStart: Date, nightEnd: Date) {
-  const raDeg = 266.4167;
-  const decRad = (-29.0078 * Math.PI) / 180;
-  const latRad = (lat * Math.PI) / 180;
+export function catalogPosition(date: Date, observer: Observer, raHours: number, decDeg: number) {
+  const eq = catalogEquator(date, raHours, decDeg);
+  return Horizon(date, observer, eq.ra, eq.dec, "normal");
+}
 
-  let peakAlt = -90;
-  const steps = 16;
-  const startMs = nightStart.getTime();
-  const endMs = Math.max(startMs + 3600_000, nightEnd.getTime());
-
-  for (let i = 0; i <= steps; i++) {
-    const t = new Date(startMs + ((endMs - startMs) * i) / steps);
-    // Julian date
-    const jd = t.getTime() / 86400000 + 2440587.5;
-    const d = jd - 2451545.0;
-    // GMST in degrees
-    const gmst = (280.46061837 + 360.98564736629 * d) % 360;
-    const lst = (gmst + lon + 720) % 360;
-    const haRad = (((lst - raDeg + 540) % 360) - 180) * (Math.PI / 180);
-
-    const sinAlt =
-      Math.sin(latRad) * Math.sin(decRad) + Math.cos(latRad) * Math.cos(decRad) * Math.cos(haRad);
-    const altDeg = (Math.asin(clamp(sinAlt, -1, 1)) * 180) / Math.PI;
-    if (altDeg > peakAlt) peakAlt = altDeg;
-  }
-
+function computeMilkyWayCore(observer: Observer, start: number, end: number) {
+  const { raHours, decDeg } = GALACTIC_CENTER;
+  const altitude = nightAltitude(start, end, (t) =>
+    catalogPosition(new Date(t), observer, raHours, decDeg).altitude,
+  );
+  if (!altitude) return { milkyWayStatus: "无天文暗夜", milkyWayPeakAlt: null };
+  const peakAlt = altitude.peak;
   let status = "银心位于地平线以下";
   if (peakAlt >= 25) status = `银心高悬 · 最佳拍摄高度 ${Math.round(peakAlt)}°`;
   else if (peakAlt >= 10) status = `银心低空可见 · 最高仰角 ${Math.round(peakAlt)}°`;
   else if (peakAlt >= 0) status = `银心贴近地平线 · 最高 ${Math.round(peakAlt)}°`;
 
-  return { milkyWayStatus: status, milkyWayPeakAlt: round1(peakAlt) };
+  return { milkyWayStatus: status, milkyWayPeakAlt: peakAlt };
 }
 
 export type Interval = { start: number; end: number };
@@ -84,50 +73,100 @@ export function intervals(start: number, end: number, inside: (t: number) => boo
   return ranges;
 }
 
+// Apparent lunar center in degrees, with azimuth measured clockwise from north.
+export function moonPosition(date: Date, observer: Observer) {
+  const eq = Equator(Body.Moon, date, observer, true, true);
+  return Horizon(date, observer, eq.ra, eq.dec, "normal");
+}
+
+export function moonFraction(date: Date) {
+  return Illumination(Body.Moon, date).phase_fraction;
+}
+
+// Include both twilight boundaries. The maximum can occur at either one,
+// even when there is no meridian transit during the night.
+export function nightAltitude(start: number, end: number, altitude: (time: number) => number) {
+  if (end <= start) return null;
+  const steps = Math.ceil((end - start) / 600000);
+  const step = (end - start) / steps;
+  let peak = -Infinity, time = start, sum = 0;
+  function sample(t: number) {
+    const alt = altitude(t);
+    if (alt > peak) {
+      peak = alt;
+      time = t;
+    }
+    return alt;
+  }
+  for (let i = 0; i <= steps; i++) {
+    const alt = sample(start + i * step);
+    sum += i === 0 || i === steps ? alt / 2 : alt;
+  }
+  const until = Math.min(time + step, end);
+  for (let t = Math.max(start, time - step); t < until; t += 60000) sample(t);
+  return { peak: round1(peak), time: new Date(time).toISOString(), average: round1(sum / steps) };
+}
+
+// Rise/set use the upper limb and standard refraction over an unobstructed horizon.
+// Local noon to next noon can span 23 or 25 hours across a DST change.
+export function bodyRiseSet(body: Body, observer: Observer, start: number, end: number) {
+  const event = (direction: 1 | -1) => {
+    const time = SearchRiseSet(body, observer, direction, new Date(start), (end - start) / 86400000);
+    return time && +time.date < end ? time.date.toISOString() : null;
+  };
+  return { riseTime: event(1), setTime: event(-1) };
+}
+
+function solarEvents(observer: Observer, start: number, end: number) {
+  const { riseTime, setTime } = bodyRiseSet(Body.Sun, observer, start, end);
+  // Twilight uses the geometric center of the Sun, without refraction.
+  const crossing = (direction: 1 | -1, altitude: number) =>
+    SearchAltitude(Body.Sun, observer, direction, new Date(start), (end - start) / 86400000, altitude)?.date;
+  const dusk = crossing(-1, -18);
+  const dawn = crossing(1, -18);
+  // Near the poles a window can start or finish in darkness, or span both boundaries.
+  const ranges: Interval[] = [];
+  if (isAstronomicalNight(new Date(start), observer)) {
+    ranges.push({ start, end: dawn ? +dawn : end });
+  }
+  if (dusk) ranges.push({ start: +dusk, end: dawn && dawn > dusk ? +dawn : end });
+  return {
+    dark: ranges.filter((r) => r.end > r.start).sort((a, b) => b.end - b.start - (a.end - a.start))[0],
+    sunset: setTime,
+    sunrise: riseTime,
+    dusk: crossing(-1, -6)?.toISOString() ?? null,
+    nauticalDusk: crossing(-1, -12)?.toISOString() ?? null,
+    astronomicalDusk: dusk?.toISOString() ?? null,
+    astronomicalDawn: dawn?.toISOString() ?? null,
+  };
+}
+
 export function computeAstronomy(lat: number, lon: number, noon: TZDate) {
   const tomorrow = shiftDate(noon, 1);
-  const timesToday = SunCalc.getTimes(noon, lat, lon);
-  const timesTomorrow = SunCalc.getTimes(tomorrow, lat, lon);
-  const dark = intervals(
-    +noon,
-    +tomorrow,
-    (t) => SunCalc.getPosition(new Date(t), lat, lon).altitude < -Math.PI / 10,
-  ).sort((a, b) => b.end - b.start - (a.end - a.start))[0];
+  const observer = new Observer(lat, lon, 0);
+  const { dark, ...solar } = solarEvents(observer, +noon, +tomorrow);
   const start = dark?.start ?? +noon,
     end = dark?.end ?? +noon;
   const astroDusk = new Date(start),
     astroDawn = new Date(end);
   const darkHours = round1((end - start) / 3600000);
-  const now = new Date((start + end) / 2);
-  const illum = SunCalc.getMoonIllumination(now);
-  const moonPosNow = SunCalc.getMoonPosition(now, lat, lon);
-  const moonAlt = (t: number) => (SunCalc.getMoonPosition(new Date(t), lat, lon).altitude * 180) / Math.PI;
-  const moonUp = intervals(+noon, +tomorrow, (t) => moonAlt(t) > 0);
-  const rise = moonUp.find((r) => r.start > +noon)?.start;
-  const set = moonUp.find((r) => r.end < +tomorrow)?.end;
+  const now = new Date(dark ? (start + end) / 2 : (+noon + +tomorrow) / 2);
+  const phase = MoonPhase(now) / 360;
+  const fraction = moonFraction(now);
+  const newMoon = SearchMoonPhase(0, now, -32);
+  const moonPosNow = moonPosition(now, observer);
+  const moonAlt = (t: number) => moonPosition(new Date(t), observer).altitude;
   const moonless = intervals(start, end, (t) => moonAlt(t) < -2);
   const longest = [...moonless].sort((a, b) => b.end - b.start - (a.end - a.start))[0];
-  const phaseEntry = PHASE_NAMES.find((p) => illum.phase <= p.max) ?? PHASE_NAMES[0];
-
-  // Sample moon altitude across tonight's astronomical dark window
-  const sampleCount = 18;
-  let maxAlt = -90;
-  let sumAlt = 0;
-  for (let i = 0; i <= sampleCount; i++) {
-    const t = new Date(astroDusk.getTime() + ((astroDawn.getTime() - astroDusk.getTime()) * i) / sampleCount);
-    const pos = SunCalc.getMoonPosition(t, lat, lon);
-    const altDeg = (pos.altitude * 180) / Math.PI;
-    if (altDeg > maxAlt) maxAlt = altDeg;
-    sumAlt += altDeg;
-  }
-  const avgAlt = sumAlt / (sampleCount + 1);
+  const phaseEntry = PHASE_NAMES.find((p) => phase <= p.max) ?? PHASE_NAMES[0];
+  const altitude = nightAltitude(start, end, moonAlt);
   const moonlessRatio = moonless.reduce((sum, r) => sum + r.end - r.start, 0) / Math.max(1, end - start);
   // Compute moon interference score (100 = ideal dark sky, 0 = full moon high overhead all night)
   let interferenceScore = 100;
-  if (maxAlt > 0) {
-    const altFactor = clamp(maxAlt / 60, 0.15, 1);
+  if (altitude && altitude.peak > 0) {
+    const altFactor = clamp(altitude.peak / 60, 0.15, 1);
     const durationFactor = 1 - moonlessRatio;
-    const penalty = illum.fraction * 85 * altFactor * (0.35 + 0.65 * durationFactor);
+    const penalty = fraction * 85 * altFactor * (0.35 + 0.65 * durationFactor);
     interferenceScore = Math.round(clamp(100 - penalty, 8, 100));
   }
 
@@ -138,21 +177,22 @@ export function computeAstronomy(lat: number, lon: number, noon: TZDate) {
       : longest
         ? "部分时段无月"
         : "无完整无月时段";
-  const mw = computeMilkyWayCore(lat, lon, astroDusk, astroDawn);
+  const { riseTime, setTime } = bodyRiseSet(Body.Moon, observer, +noon, +tomorrow);
 
   const moon: MoonInfo = {
-    fraction: round1(illum.fraction * 100) / 100,
-    illuminationPct: Math.round(illum.fraction * 100),
-    phase: round1(illum.phase * 1000) / 1000,
+    referenceTime: now.toISOString(),
+    fraction,
+    illuminationPct: Math.round(fraction * 100),
+    phase,
     phaseNameCn: phaseEntry.cn,
     phaseNameEn: phaseEntry.en,
-    ageDays: round1(illum.phase * 29.53),
-    altitudeDeg: round1((moonPosNow.altitude * 180) / Math.PI),
-    azimuthDeg: round1(((moonPosNow.azimuth * 180) / Math.PI + 180) % 360),
-    nightMaxAltitudeDeg: round1(maxAlt),
-    nightAvgAltitudeDeg: round1(avgAlt),
-    moonrise: rise ? new Date(rise).toISOString() : null,
-    moonset: set ? new Date(set).toISOString() : null,
+    ageDays: newMoon ? round1((+now - +newMoon.date) / 86400000) : null,
+    altitudeDeg: round1(moonPosNow.altitude),
+    azimuthDeg: round1(moonPosNow.azimuth) % 360,
+    nightMaxAltitudeDeg: altitude?.peak ?? null,
+    nightAvgAltitudeDeg: altitude?.average ?? null,
+    moonrise: riseTime,
+    moonset: setTime,
     moonlessStart: longest ? new Date(longest.start).toISOString() : null,
     moonlessEnd: longest ? new Date(longest.end).toISOString() : null,
     moonlessWindow,
@@ -161,15 +201,9 @@ export function computeAstronomy(lat: number, lon: number, noon: TZDate) {
   };
 
   const twilight: TwilightWindow = {
-    sunset: validIso(timesToday.sunset),
-    dusk: validIso(timesToday.dusk),
-    nauticalDusk: validIso(timesToday.nauticalDusk),
-    astronomicalDusk: dark ? validIso(astroDusk) : null,
-    astronomicalDawn: dark ? validIso(astroDawn) : null,
-    sunrise: validIso(timesTomorrow.sunrise),
+    ...solar,
     darkHours,
-    milkyWayStatus: dark ? mw.milkyWayStatus : "无天文暗夜",
-    milkyWayPeakAlt: mw.milkyWayPeakAlt,
+    ...computeMilkyWayCore(observer, start, end),
   };
 
   return {

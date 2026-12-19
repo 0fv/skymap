@@ -1,5 +1,5 @@
 export type MagiVote = "APPROVED" | "CAUTION" | "ABORT";
-export type TargetMode = "deepsky" | "milkyway" | "planetary" | "meteor";
+export type TargetMode = "deepsky" | "nebula" | "cluster" | "milkyway" | "planetary" | "meteor";
 
 export interface SavedSpot {
   sqm?: number;
@@ -24,6 +24,9 @@ export interface MeteorEvent {
   name: string;
   en: string;
   peakDate: string;
+  activity: string;
+  activeStart: number;
+  activeEnd: number;
   daysUntil: number;
   zhr: number;
   status: string;
@@ -38,8 +41,13 @@ export interface NightForecastSummary {
   moonIllumPct: number;
   avgCloudPct: number | null;
   bestScore: number | null;
+  potential: SitePotential | null;
+  trip: TripAdvice;
   confidence: number | null;
   bestName: string | null;
+  shortfallMinutes: number;
+  target: string;
+  tier: PlanTier;
   grade: "S" | "A" | "B" | "C" | "D";
 }
 
@@ -89,15 +97,42 @@ export interface ModelTiming {
 }
 
 export interface HourQuality {
+  referenceReasons?: string[];
+  equipmentWarning?: boolean;
   confidence: number | null;
   leadBand: "0–24h" | "24–48h" | "48–72h" | "72h+";
   modelCount: number;
   missing: string[];
   cloudSpread: number | null;
   rainSpread: number | null;
+  notes: string[];
+  advisories: string[];
 }
 
+export type DurationMode = "flexible" | "strict";
+export interface PlanningOptions {
+  desiredMinutes?: number;
+  setupMinutes: number;
+  durationMode: DurationMode;
+}
+
+export type PlanTier = "recommended" | "short" | "fair" | "reference" | "unavailable";
+export interface SitePotential {
+  ceiling: number;
+  attainmentPct: number;
+}
+
+export interface TripAdvice {
+  minimumScore: number;
+  status: "onsite" | "recommended" | "belowThreshold" | "verify" | "unavailable";
+}
 export interface ObservingWindow {
+  target: string;
+  tier: PlanTier;
+  minConfidence: number;
+  continuousMinutes: number;
+  rankingQuality: number;
+  shortfallMinutes: number;
   start: string;
   end: string;
   score: number;
@@ -110,6 +145,7 @@ export interface ObservingWindow {
 }
 
 export interface ModelForecast {
+  referenceOnly: boolean;
   timing: ModelTiming;
   model: "ecmwf" | "aifs" | "icon" | "gfs";
   magiNode: "MELCHIOR-1" | "AIFS-AI" | "BALTHASAR-2" | "CASPER-3";
@@ -123,25 +159,26 @@ export interface ModelForecast {
 }
 
 export interface LightPollutionInfo {
-  bortle: number;
-  sqm: number;
-  radiance: number;
+  bortle: number | null;
+  sqm: number | null;
+  radiance: number | null;
   label: string;
   source: "NASA_VIIRS_TILE" | "ESTIMATED" | "CALIBRATED";
   directionGlow?: (number | null)[];
 }
 
 export interface MoonInfo {
+  referenceTime: string;
   fraction: number;
   illuminationPct: number;
   phase: number;
   phaseNameCn: string;
   phaseNameEn: string;
-  ageDays: number;
+  ageDays: number | null;
   altitudeDeg: number;
   azimuthDeg: number;
-  nightMaxAltitudeDeg: number;
-  nightAvgAltitudeDeg: number;
+  nightMaxAltitudeDeg: number | null;
+  nightAvgAltitudeDeg: number | null;
   moonrise: string | null;
   moonset: string | null;
   moonlessStart: string | null;
@@ -160,7 +197,7 @@ export interface TwilightWindow {
   sunrise: string | null;
   darkHours: number;
   milkyWayStatus: string;
-  milkyWayPeakAlt: number;
+  milkyWayPeakAlt: number | null;
 }
 
 export interface AtmosphericInfo {
@@ -172,22 +209,33 @@ export interface AtmosphericInfo {
   windSpeed10m: number | null;
   windShear: number | null;
   jetStreamKmh: number | null;
-  seeingIndex: number;
-  transparencyIndex: number;
+  seeingIndex: number | null;
+  transparencyIndex: number | null;
   tempC: number | null;
   precipProbPct: number | null;
 }
 
+export interface ScoreDeduction {
+  key: "cloud" | "light" | "moon" | "transparency" | "seeing" | "altitude" | "stability";
+  label: string;
+  delta: number;
+  detail: string;
+}
+
 export interface SpotScores {
-  total: number;
-  weatherGate: number;
-  effectiveSqm: number;
-  cloud: number;
-  lightPollution: number;
-  atmosphere: number;
-  moon: number;
-  elevation: number;
-  proximity: number;
+  total: number | null;
+  rankScore: number | null;
+  effectiveSqm: number | null;
+  deductions: ScoreDeduction[];
+  cumulative: number[];
+}
+
+export interface PhotoSample {
+  start: number;
+  end: number;
+  score: number | null;
+  state: "hidden" | "weather" | "missing" | "reference" | "eligible";
+  reason: string;
 }
 
 export interface ModelTimelineSlot {
@@ -207,6 +255,9 @@ export interface ModelTimelineSlot {
 }
 
 export interface TimelineSlot {
+  samples: PhotoSample[];
+  effectiveCloud: number | null;
+  reason: string;
   quality: HourQuality;
   start: string;
   end: string;
@@ -247,15 +298,16 @@ export interface TargetPlanInfo {
   type: string;
   constellation: string;
   magnitude: string;
+  horizonState: "crossing" | "above" | "below";
   riseTime: string | null;
   setTime: string | null;
   transitTime: string | null;
-  transitAltitudeDeg: number;
-  maxAltitudeDeg: number;
-  nightMaxAltitudeDeg: number;
+  transitAltitudeDeg: number | null;
+  maxAltitudeDeg: number | null;
+  nightMaxAltitudeDeg: number | null;
   nightPeakTime: string | null;
   minMoonSeparationDeg: number | null;
-  avgAzimuthDeg: number;
+  avgAzimuthDeg: number | null;
   directionLabel: string;
   directionGlow: number | null;
   horizonObstructionDeg: number | null;
@@ -290,13 +342,26 @@ export interface CandidateSpot {
   consensusCloud: CloudLayers | null;
   modelAgreementPct: number | null;
   modelCount: number;
+  decisionModelCount: number;
   status: "ready" | "limited" | "unavailable";
   reason: string;
   zone: string;
   moon: MoonInfo;
   twilight: TwilightWindow;
   timeline: TimelineSlot[];
-  nightScore: number | null;
+  tier: PlanTier;
+  target: string;
+  profile: string;
+  nextVisibleStart: string | null;
+  scoreStart: string | null;
+  scoreEnd: string | null;
+  scoreAdvisories: string[];
+  durationMode: DurationMode;
+  desiredMinutes: number;
+  setupMinutes: number;
+  coveragePct: number;
+  longestMinutes: number;
+  limitations: string[];
   forecastConfidence: number | null;
   windows: ObservingWindow[];
   worstDisagreement: string | null;
@@ -309,6 +374,8 @@ export interface CandidateSpot {
   targetPlan?: TargetPlanInfo | null;
   atmosphere: AtmosphericInfo;
   scores: SpotScores;
+  potential: SitePotential | null;
+  trip: TripAdvice;
   grade: "S" | "A" | "B" | "C" | "D";
   observationTag: string;
   bestClearHours: number;
@@ -317,21 +384,46 @@ export interface CandidateSpot {
   magiConsensus: MagiVote;
   magiVotes: {
     melchior: MagiVote;
-    aifs: MagiVote;
+    aifs?: MagiVote;
     balthasar: MagiVote;
     casper: MagiVote;
   };
   summary: string;
 }
 
+export type SkyTargetCategory =
+  | "nebula"
+  | "galaxy"
+  | "cluster"
+  | "remnant"
+  | "planet"
+  | "lunar"
+  | "milkyway"
+  | "meteor"
+  | "other";
+
 export interface SkyTarget {
   code: string;
   name: string;
   type: string;
+  category?: SkyTargetCategory;
+  categoryLabel?: string;
   constellation: string;
   magnitude: string;
   bestWindow: string;
   note: string;
+  rank?: number;
+  categoryRank?: number;
+  score?: number | null;
+  rankingScore?: number;
+  windowMinutes?: number;
+  visibleMinutes?: number;
+  peakAltitudeDeg?: number | null;
+  tier?: PlanTier;
+}
+
+export interface SpotForecast extends CandidateSpot {
+  fiveNights: NightForecastSummary[];
 }
 
 export interface ScanResponse {
@@ -361,7 +453,7 @@ export interface ScanResponse {
     viirsDate: string;
   };
   recommendedTargets: SkyTarget[];
-  spots: CandidateSpot[];
+  spots: SpotForecast[];
   bestSpotId: string | null;
   originSpotId: string;
 }

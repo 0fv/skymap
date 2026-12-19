@@ -85,8 +85,8 @@ test("scan, probe and all five nights exclude a blocked target even in perfect w
     assert.equal(s.targetPlan?.clearObservableHours, 0);
     assert.equal(s.recommendedStart, null);
     assert.equal(s.leaveAt, null);
-    assert.equal(s.scores.total, 0);
-    assert.equal(s.ecmwf.summary?.stargazingIndex, 0);
+    assert.equal(s.scores.total, null);
+    assert.equal(s.ecmwf.summary?.stargazingIndex, null);
     assert.ok(s.bestClearHours > 10);
   }
   assert.notEqual(data.bestSpotId, "P-00");
@@ -100,7 +100,7 @@ test("scan, probe and all five nights exclude a blocked target even in perfect w
 
 test("recommended time stays within the precise clear target window", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: date });
-  const raw = fixture("clear");
+  const raw = fixture("clear",20000);
   const flat = png(50);
   t.mock.method(globalThis, "fetch", async (url: string) =>
     url.includes("/terrarium/") ? new Response(flat) : raw(url),

@@ -1,5 +1,6 @@
 import { MapPin } from "lucide-react";
 import { pct } from "./NightPlan";
+import { tripLabels } from "@/lib/recommendation";
 import type { CandidateSpot, ScanResponse, MagiVote } from "@/lib/types";
 function voteLabelCn(vote: MagiVote): string {
   if (vote === "APPROVED") return "可決 · 适观";
@@ -32,6 +33,13 @@ export function SpotRanking({
         <span className="eva-card-note">共 {data.spots.length} 个采样扇区 · 点击行切换遥测</span>
       </div>
 
+      <p className="px-3 py-2 text-xs">
+        优先列出可原地拍摄或值得前往的机位，再列出仅推荐拍摄、短窗和可尝试的机位。同档先按时长折算，
+        {data.mode === "darksky"
+          ? "不扣车程分"
+          : "单程每 30 分钟减 " + (data.mode === "nearby" ? 6 : 2) + " 排序分"}
+        ，不改变拍摄质量。
+      </p>
       <table
         className="spot-ranking w-full text-left border-collapse text-xs"
         style={{ fontFamily: "var(--eva-mono), monospace" }}
@@ -46,9 +54,9 @@ export function SpotRanking({
           >
             <th className="px-3 py-2">排名/编号</th>
             <th className="px-3 py-2">真实观测点与车程</th>
-            <th className="px-3 py-2">窗口 / 整晚</th>
+            <th className="px-3 py-2">目标 / 拍摄质量</th>
             <th className="px-3 py-2">EC云量</th>
-            <th className="px-3 py-2">AIFS(AI)</th>
+            <th className="px-3 py-2">{selectedSpot.aifs.referenceOnly ? "AIFS（参考）" : "AIFS(AI)"}</th>
             <th className="px-3 py-2">ICON云量</th>
             <th className="px-3 py-2">GFS云量</th>
             <th className="px-3 py-2">光害</th>
@@ -110,9 +118,9 @@ export function SpotRanking({
                   <span
                     style={{
                       color:
-                        spot.scores.total >= 75
+                        spot.tier === "recommended"
                           ? "var(--eu-mint)"
-                          : spot.scores.total >= 55
+                          : (spot.scores.total ?? 0) >= 55
                             ? "var(--eu-accent)"
                             : "var(--eu-alert)",
                     }}
@@ -121,7 +129,19 @@ export function SpotRanking({
                   </span>{" "}
                   <span className="text-[10px]" style={{ color: "var(--eu-muted)" }}>
                     {spot.status === "unavailable" ? "" : "(" + spot.grade + ")"}
-                    <span className="block text-[10px]">{spot.recommendedStart ? "窗口" : "整晚"} · 可信度 {spot.forecastConfidence ?? "—"}</span>
+                    <span className="block text-[10px]">
+                      {spot.target} · 拍摄{spot.observationTag} · 可信度 {spot.forecastConfidence ?? "—"}
+                      <span className="block">
+                        {spot.potential && `潜力达成 ${spot.potential.attainmentPct}% · `}
+                        {tripLabels[spot.trip.status]}
+                      </span>
+                      {!!spot.windows[0]?.shortfallMinutes && (
+                        <span className="block">
+                          缺 {spot.windows[0].shortfallMinutes} 分钟 · 折算{" "}
+                          {spot.windows[0].rankingQuality.toFixed(1)} 分
+                        </span>
+                      )}
+                    </span>
                   </span>
                 </td>
                 <td className="px-3 py-2">{pct(spot.ecmwf.nightAvgCloud?.total)}</td>

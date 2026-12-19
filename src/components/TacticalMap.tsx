@@ -2,16 +2,32 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CandidateSpot, ScanResponse } from "@/lib/types";
-import { buildTargetSector, buildTerrainContour, buildSightlineTimeline, sightColors } from "@/lib/mapOverlay";
+import { buildTargetSector, buildTerrainRing, buildSightlineTimeline, sightColors } from "@/lib/mapOverlay";
 import { destinationPoint } from "@/lib/utils";
 
+import { layoutMapLabels } from "./mapLabelLayout";
 import { MapTimeline } from "./MapTimeline";
-import { aodUrl } from "@/lib/aod";
+import { aodLayer, aodStyle, aodWmsBase, snapAodTime, type AodTimeWindow } from "@/lib/aod";
 import { AodLegend } from "./AodLegend";
 import { pct } from "./NightPlan";
 function escapeText(s: string) {
   return s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
+function spotColor(spot: CandidateSpot, bestId: string | null) {
+  if (spot.id === "PROBE") return "#4c96ff";
+  if (spot.id === bestId) return "#5ee39b";
+  if (spot.tier==="recommended") return "#f08724";
+  return (spot.scores.total??0) >= 55 ? "#d5b465" : "#ff6259";
+}
+
+function selectedIcon(L: typeof import("leaflet"), color: string) {
+  return L.divIcon({
+    className: "eva-map-marker map-selected",
+    html: `<span style="background:${color}"></span>`,
+    iconSize: [30, 30],
+  });
+}
+
 interface TacticalMapProps {
   data: ScanResponse;
   selectedSpotId: string;
@@ -36,9 +52,8 @@ export function TacticalMap({
     baseTopo?: import("leaflet").TileLayer;
     baseSat?: import("leaflet").TileLayer;
     viirs?: import("leaflet").TileLayer;
-    aod?: import("leaflet").TileLayer;
+    aod?: import("leaflet").TileLayer.WMS;
     irSat?: import("leaflet").TileLayer;
-    labelsGroup?: import("leaflet").LayerGroup;
     sightlinesGroup?: import("leaflet").LayerGroup;
     bearingsGroup?: import("leaflet").LayerGroup;
     markersGroup?: import("leaflet").LayerGroup;
@@ -53,14 +68,22 @@ export function TacticalMap({
   const timeline = useMemo(() => activeSpot && buildSightlineTimeline(activeSpot), [activeSpot]);
   const [cursor, setCursor] = useState<{ spot: CandidateSpot; index: number } | null>(null);
   const index = cursor && cursor.spot === activeSpot ? cursor.index : (timeline?.preferred ?? 0);
-  const [aodDate, setAodDate] = useState<string | null>(null);
+  const [aodWindow, setAodWindow] = useState<AodTimeWindow | null>(null);
   const [aodFailed, setAodFailed] = useState(false);
+  const activeFrame = timeline?.frames[index] ?? null;
+  const resolvedAod = useMemo(
+    () => (aodWindow ? snapAodTime(aodWindow, activeFrame?.time) : null),
+    [aodWindow, activeFrame?.time],
+  );
+  const aodTime = resolvedAod?.time ?? null;
+  const aodTimeRef = useRef(aodTime);
+  aodTimeRef.current = aodTime;
+  const [focused, setFocused] = useState(false);
   const [ready, setReady] = useState(false);
   const [baseMode, setBaseMode] = useState<"dark" | "topo" | "satellite">("dark");
   const [showViirs, setShowViirs] = useState(true);
   const [showAod, setShowAod] = useState(false);
   const [showIrSat, setShowIrSat] = useState(true);
-  const [showLabels, setShowLabels] = useState(true);
   const [showSightlines, setShowSightlines] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   const [viirsOpacity, setViirsOpacity] = useState(0.58);
@@ -165,20 +188,8 @@ export function TacticalMap({
         { maxNativeZoom: 8, maxZoom: 14, opacity: viirsOpacity, zIndex: 10, className: "eva-viirs-layer" },
       );
 
-      const labelsGroup = L.layerGroup([
-        L.tileLayer(
-          "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}",
-          { maxZoom: 18, opacity: 0.78, zIndex: 35, className: "eva-labels-layer" },
-        ),
-        L.tileLayer(
-          "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
-          { maxZoom: 18, opacity: 0.88, zIndex: 36, className: "eva-labels-layer" },
-        ),
-      ]);
-
       baseDark.addTo(mapInstance);
       viirs.addTo(mapInstance);
-      labelsGroup.addTo(mapInstance);
 
       const gridGroup = L.layerGroup().addTo(mapInstance);
       const sightlinesGroup = L.layerGroup().addTo(mapInstance);
@@ -200,7 +211,6 @@ export function TacticalMap({
         baseTopo,
         baseSat,
         viirs,
-        labelsGroup,
         gridGroup,
         sightlinesGroup,
         bearingsGroup: L.layerGroup().addTo(mapInstance),
@@ -221,6 +231,26 @@ export function TacticalMap({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !showSightlines) return;
+    let frame = 0;
+    const arrange = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        layoutMapLabels(map.getContainer());
+      });
+    };
+    const events = "layeradd layerremove resize moveend zoomend";
+    map.on(events, arrange);
+    arrange();
+    return () => {
+      map.off(events, arrange);
+      cancelAnimationFrame(frame);
+    };
+  }, [ready, showSightlines, focused]);
 
   function renderDataLayers(L: typeof import("leaflet"), scan: ScanResponse, activeId: string) {
     const { gridGroup, markersGroup } = layersRef.current;
@@ -274,18 +304,7 @@ export function TacticalMap({
       const isSelected = spot.id === activeId;
       const isOrigin = spot.id === scan.originSpotId;
 
-      const color = isBest
-        ? "#5ee39b"
-        : spot.scores.total >= 70
-          ? "#f08724"
-          : spot.scores.total >= 50
-            ? "#d5b465"
-            : "#e31c18";
-
-      const borderStyle = isSelected
-        ? `2px solid #ffffff; box-shadow: 0 0 14px ${color};`
-        : `1.5px solid ${color};`;
-
+      const color = spotColor(spot, scan.bestSpotId);
       const shortName = spot.name.length > 9 ? `${spot.name.slice(0, 8)}…` : spot.name;
 
       const html = `
@@ -298,9 +317,9 @@ export function TacticalMap({
           font-family: var(--eva-mono), monospace;
         ">
           <div style="
-            background: ${isSelected ? color : "rgba(6,4,5,0.92)"};
-            color: ${isSelected ? "#060405" : color};
-            ${borderStyle}
+            background: rgba(6,4,5,0.92);
+            color: ${color};
+            border: 1.5px solid ${color};
             padding: 2px 6px;
             font-size: 11px;
             font-weight: 700;
@@ -324,17 +343,16 @@ export function TacticalMap({
         </div>
       `;
 
-      const icon = L.divIcon({
-        html: isSelected
-          ? html
-          : `<div class="map-detail">${html}</div><div class="map-pin" style="color:${color}">${isBest ? "★" : spot.id.slice(-2)}</div>`,
-        className: "eva-map-marker",
-        iconSize: [0, 0],
-      });
+      const icon = isSelected
+        ? selectedIcon(L, color)
+        : L.divIcon({
+            html: `<div class="map-detail">${html}</div><div class="map-pin" style="color:${color}">${isBest ? "★" : spot.id.slice(-2)}</div>`,
+            className: "eva-map-marker",
+            iconSize: [0, 0],
+          });
 
       const marker = L.marker([spot.lat, spot.lon], {
         icon,
-        title: spot.name,
         zIndexOffset: isSelected ? 1000 : isBest ? 800 : isOrigin ? 600 : 200,
       });
 
@@ -343,6 +361,7 @@ export function TacticalMap({
         onSelectRef.current(spot.id);
       });
 
+      marker.on("add", () => marker.getElement()?.setAttribute("aria-label", spot.name));
       marker.addTo(markersGroup);
     });
 
@@ -387,9 +406,9 @@ export function TacticalMap({
           font-family: var(--eva-mono), monospace;
         ">
           <div style="
-            background: ${isSelected ? "#4c96ff" : "rgba(6,4,5,0.94)"};
-            color: ${isSelected ? "#060405" : "#7cc0ff"};
-            border: 2px solid ${isSelected ? "#ffffff" : "#4c96ff"};
+            background: rgba(6,4,5,0.94);
+            color: #7cc0ff;
+            border: 2px solid #4c96ff;
             box-shadow: 0 0 16px rgba(76,150,255,0.8);
             padding: 2px 7px;
             font-size: 11px;
@@ -412,19 +431,25 @@ export function TacticalMap({
         </div>
       `;
       const probeMarker = L.marker([probedSpot.lat, probedSpot.lon], {
-        icon: L.divIcon({ html: probeHtml, className: "eva-map-marker", iconSize: [0, 0] }),
-        zIndexOffset: 1400,
+        icon: isSelected
+          ? selectedIcon(L, "#4c96ff")
+          : L.divIcon({
+              html: `<div class="map-detail">${probeHtml}</div><div class="map-pin" style="color:#7cc0ff">⊕</div>`,
+              className: "eva-map-marker",
+              iconSize: [0, 0],
+            }),
+        zIndexOffset: isSelected ? 1400 : 400,
       });
       probeMarker.on("click", (e) => {
         L.DomEvent.stopPropagation(e);
         onSelectRef.current("PROBE");
       });
+      probeMarker.on("add", () => probeMarker.getElement()?.setAttribute("aria-label", probedSpot.name));
       probeMarker.addTo(markersGroup);
     }
   }
 
   // Keep the compass legible in screen space at both regional and site zoom.
-  const [focused, setFocused] = useState(false);
   const [radius, setRadius] = useState(0);
   useEffect(() => {
     const map = mapRef.current;
@@ -452,56 +477,34 @@ export function TacticalMap({
       if (!active) return;
       const sightlinesGroup = group;
       const overlayRadiusKm = radius;
-      // 1) 360° terrain obstruction contour (from 72-bearing horizonDeg)
-      const contour = buildTerrainContour(activeSpot, overlayRadiusKm, 30);
-      if (contour) {
+      const ringRadiusKm = overlayRadiusKm * 0.72;
+      // 1) 360° minimal azimuth obstruction ring (from 72-bearing horizonDeg)
+      const ring = buildTerrainRing(activeSpot, ringRadiusKm);
+      if (ring) {
         L.circle([activeSpot.lat, activeSpot.lon], {
-          radius: overlayRadiusKm * 1000,
-          color: "#f08724",
-          weight: 1,
-          opacity: 0.24,
-          dashArray: "2 5",
+          radius: ringRadiusKm * 1000,
+          color: "#ffffff",
+          weight: 1.5,
+          opacity: 0.18,
+          dashArray: "3 4",
           fill: false,
           interactive: false,
         }).addTo(sightlinesGroup);
 
-        L.polygon(contour.polygon, {
-          color: "#f08724",
-          weight: 1.4,
-          opacity: 0.78,
-          fillColor: "#e31c18",
-          fillOpacity: 0.2,
-          interactive: false,
-        }).addTo(sightlinesGroup);
-
-        for (const block of contour.highBlocks) {
-          L.polyline(block, {
-            color: "#ff3b30",
-            weight: 2.5,
-            opacity: 0.92,
+        for (const arc of ring.arcs) {
+          const isHigh = arc.severity === "high";
+          L.polyline(arc.points, {
+            color: isHigh ? "#ff3b30" : "#f08724",
+            weight: isHigh ? 5.5 : 3.5,
+            opacity: isHigh ? 0.95 : 0.85,
+            lineCap: "butt",
             interactive: false,
           }).addTo(sightlinesGroup);
         }
 
-        if (contour.maxAngleDeg >= 2) {
-          const ridgeHtml = `
-            <div style="
-              width: max-content;
-              transform: translate(-50%, -50%);
-              background: rgba(6,4,5,0.88);
-              color: #ff6b63;
-              border: 1px solid rgba(227,28,24,0.75);
-              padding: 1px 5px;
-              font-size: 9px;
-              font-weight: 700;
-              white-space: nowrap;
-              font-family: var(--eva-mono), monospace;
-              pointer-events: none;
-            ">
-              ⛰ 山脊 ${contour.maxAngleDeg}° (${escapeText(contour.maxDirectionLabel)})
-            </div>
-          `;
-          L.marker(contour.labelPoint, {
+        if (ring.maxAngleDeg >= 2) {
+          const ridgeHtml = `<i class="map-leader" style="color:#ff736b"></i><div class="map-ridge">⛰ 山脊 ${ring.maxAngleDeg}° (${escapeText(ring.maxDirectionLabel)})</div>`;
+          L.marker(ring.labelPoint, {
             keyboard: false,
             icon: L.divIcon({ html: ridgeHtml, className: "eva-map-marker", iconSize: [0, 0] }),
             interactive: false,
@@ -533,7 +536,7 @@ export function TacticalMap({
           dashArray: dashed ? "5 4" : undefined,
           interactive: false,
         }).addTo(group);
-        const html = '<div class="map-bearing" style="color:' + color + '">' + escapeText(text) + "</div>";
+        const html = `<i class="map-leader" style="color:${color}"></i><div class="map-bearing" style="color:${color}">${escapeText(text)}</div>`;
         L.marker([tip.lat, tip.lon], {
           icon: L.divIcon({ html, className: "eva-map-marker", iconSize: [0, 0] }),
           interactive: false,
@@ -635,21 +638,28 @@ export function TacticalMap({
     });
   }, [ready, baseMode]);
 
-  // Bind a dated layer only after GIBS has confirmed the observation date.
+  // Bind the CAMS WMS layer once capabilities confirm the forecast time window.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !ready || !showAod || !aodDate) return;
+    if (!map || !ready || !showAod || !aodWindow) return;
     let active = true;
     import("leaflet").then(({ default: L }) => {
       if (!active) return;
       setAodFailed(false);
-      const layer = L.tileLayer(aodUrl(aodDate), {
-        maxNativeZoom: 6,
+      const time = aodTimeRef.current ?? aodWindow.defaultTime;
+      const layer = L.tileLayer.wms(aodWmsBase, {
+        layers: aodLayer,
+        styles: aodStyle,
+        format: "image/png",
+        transparent: true,
+        version: "1.3.0",
+        tileSize: 512,
+        maxNativeZoom: 7,
         maxZoom: 18,
         zIndex: 15,
         className: "eva-aod-layer",
         opacity: aodOpacityRef.current,
-        crossOrigin: "anonymous",
+        ...({ time } as Record<string, unknown>),
       });
       layer.on("loading", () => setAodFailed(false));
       layer.on("tileerror", () => setAodFailed(true));
@@ -657,15 +667,23 @@ export function TacticalMap({
     });
     return () => {
       active = false;
-      layersRef.current.aod?.off().remove();
+      // Leaflet unregisters its map zoom handlers in the layer's remove event.
+      layersRef.current.aod?.remove().off();
       layersRef.current.aod = undefined;
     };
-  }, [ready, showAod, aodDate]);
+  }, [ready, showAod, aodWindow]);
+
+  useEffect(() => {
+    const layer = layersRef.current.aod;
+    if (!layer || !aodTime) return;
+    setAodFailed(false);
+    layer.setParams({ time: aodTime } as unknown as import("leaflet").WMSParams);
+  }, [aodTime]);
 
   // Overlay toggles
   useEffect(() => {
     const map = mapRef.current;
-    const { viirs, aod, irSat, labelsGroup, sightlinesGroup, gridGroup } = layersRef.current;
+    const { viirs, aod, irSat, sightlinesGroup, gridGroup } = layersRef.current;
     if (!map) return;
 
     if (viirs) {
@@ -681,10 +699,6 @@ export function TacticalMap({
       if (showIrSat && !map.hasLayer(irSat)) irSat.addTo(map);
       if (!showIrSat && map.hasLayer(irSat)) map.removeLayer(irSat);
     }
-    if (labelsGroup) {
-      if (showLabels && !map.hasLayer(labelsGroup)) labelsGroup.addTo(map);
-      if (!showLabels && map.hasLayer(labelsGroup)) map.removeLayer(labelsGroup);
-    }
     if (sightlinesGroup) {
       if (showSightlines && !map.hasLayer(sightlinesGroup)) sightlinesGroup.addTo(map);
       if (!showSightlines && map.hasLayer(sightlinesGroup)) map.removeLayer(sightlinesGroup);
@@ -699,7 +713,6 @@ export function TacticalMap({
     showViirs,
     showAod,
     showIrSat,
-    showLabels,
     showSightlines,
     showGrid,
     viirsOpacity,
@@ -756,18 +769,6 @@ export function TacticalMap({
             卫星影像
           </button>
           <span style={{ color: "var(--eu-border)" }}>|</span>
-          <button
-            type="button"
-            onClick={() => setShowLabels((v) => !v)}
-            className="px-2 py-0.5 cursor-pointer"
-            style={{
-              background: showLabels ? "rgba(244,232,220,0.16)" : "transparent",
-              color: showLabels ? "var(--eu-ink)" : "var(--eu-muted)",
-              border: `1px solid ${showLabels ? "var(--eu-border)" : "var(--eu-border-soft)"}`,
-            }}
-          >
-            {showLabels ? "●" : "○"} 路网地名
-          </button>
           <button
             type="button"
             onClick={() => setShowViirs((v) => !v)}
@@ -894,7 +895,32 @@ export function TacticalMap({
         </div>
       </div>
 
-      {showAod && activeSpot && <AodLegend spot={activeSpot} failed={aodFailed} onDate={setAodDate} />}
+      {showAod && activeSpot && (
+        <AodLegend
+          zone={activeSpot.zone}
+          time={aodTime}
+          clamped={resolvedAod?.clamped ?? false}
+          spotAod={activeFrame?.slot.aod ?? null}
+          failed={aodFailed}
+          onWindow={setAodWindow}
+        />
+      )}
+      {activeSpot && (
+        <div className="map-site-summary" aria-label="当前机位">
+          <strong>
+            <span className="map-site-dot" style={{ background: spotColor(activeSpot, data.bestSpotId) }} />
+            {activeSpot.id === data.bestSpotId ? "★ " : activeSpot.id === data.originSpotId ? "◎ " : ""}
+            {activeSpot.name}
+          </strong>
+          <span>{activeSpot.status === "unavailable" ? "暂无评分" : activeSpot.target+" · "+activeSpot.scores.total + " 分 · "+activeSpot.observationTag}</span>
+          <span>{activeSpot.category}</span>
+          <span>
+            光害 B{activeSpot.lightPollution.source === "ESTIMATED" ? "—" : activeSpot.lightPollution.bortle}
+          </span>
+          <span>云量 {pct(activeSpot.consensusCloud?.total)}</span>
+          {activeSpot.id === "PROBE" && <span>海拔 {activeSpot.elevationM ?? "—"} m</span>}
+        </div>
+      )}
       {/* Map Canvas */}
       <div className="relative flex-1 min-h-[430px] w-full">
         <div
@@ -908,7 +934,7 @@ export function TacticalMap({
         />
         {/* Corner HUD Hint */}
         <div
-          className="pointer-events-none absolute bottom-2 left-2 max-w-[75%] z-[500] px-2 py-1 text-[10px] uppercase tracking-wider"
+          className="map-hint pointer-events-none absolute bottom-2 left-2 max-w-[75%] z-[500] px-2 py-1 text-[10px] uppercase tracking-wider"
           style={{
             background: "rgba(6,4,5,0.88)",
             border: "1px solid var(--eu-border)",
@@ -916,7 +942,9 @@ export function TacticalMap({
             fontFamily: "var(--eva-mono), monospace",
           }}
         >
-          点击空白探测 · 点击标记选点 · ★ 最佳推荐
+          点击空白探测 · 点击标记选点 · ★ 最佳推荐 · 方位环{" "}
+          <span style={{ color: "#f08724" }}>橙5°+</span>/
+          <span style={{ color: "#ff3b30" }}>红10°+</span>山脊
         </div>
       </div>
       {showSightlines && activeSpot && timeline && (

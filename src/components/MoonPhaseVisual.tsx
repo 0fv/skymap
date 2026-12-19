@@ -16,10 +16,10 @@ export function MoonPhaseVisual({ moon, size = 84 }: MoonPhaseVisualProps) {
 
   // Calculate SVG terminator path
   const waxing = p <= 0.5;
-  const cosPhase = Math.cos(p * 2 * Math.PI); // 1 at new, 0 at quarter, -1 at full
+  const cosPhase = 1 - 2 * moon.fraction;
   const rx = Math.abs(cosPhase) * r;
   const sweepOuter = waxing ? 1 : 0;
-  const sweepInner = waxing ? (p < 0.25 ? 0 : 1) : p < 0.75 ? 1 : 0;
+  const sweepInner = waxing === (moon.fraction >= 0.5) ? 1 : 0;
 
   const litPath =
     moon.illuminationPct <= 1

@@ -1,20 +1,11 @@
+import { localRange, localTime, slotTime } from "@/lib/localTime";
+import { DAILY_MIN_SCORE, tripDescription } from "@/lib/recommendation";
 import { ForecastTrust } from "./ForecastTrust";
 import { useState } from "react";
 import type { CandidateSpot, TimelineSlot } from "@/lib/types";
 
 type ModelView = "consensus" | "ecmwf" | "aifs" | "icon" | "gfs";
 
-export function localTime(zone: string, iso: string | null, withDate = false) {
-  return iso
-    ? new Date(iso).toLocaleString("zh-CN", {
-        timeZone: zone,
-        hourCycle: "h23",
-        hour: "2-digit",
-        minute: "2-digit",
-        ...(withDate ? { month: "2-digit", day: "2-digit" } : {}),
-      })
-    : "—";
-}
 export function pct(v?: number | null) {
   return v == null ? "—" : Math.round(v) + "%";
 }
@@ -24,9 +15,31 @@ export function num(v: number | null | undefined, digits = 1) {
 }
 export function lightLabel(s: CandidateSpot) {
   const l = s.lightPollution;
-  return l.source === "ESTIMATED"
-    ? "光害未知 · 评分采用中性假设"
-    : (l.source === "CALIBRATED" ? "用户实测" : "VIIRS 2016 估算") + " SQM " + l.sqm + " · 约 B" + l.bortle;
+  if (l.source === "ESTIMATED") return "光害未知 · 暗空目标需补充实测 SQM";
+  const value = l.source === "CALIBRATED" ? "用户实测 SQM " + l.sqm : "VIIRS 2016 估算 SQM " + num(l.sqm);
+  return value + " · 约 B" + l.bortle;
+}
+
+export function travelLabel(s: CandidateSpot) {
+  const description = tripDescription(s.trip, s.estDriveMin);
+  if (!s.leaveAt || (!s.estDriveMin && !s.setupMinutes)) return description;
+  const action = s.estDriveMin ? "预计出发" : "开始准备";
+  return description + " · " + action + " " + localTime(s.zone, s.leaveAt, true);
+}
+
+export function SkyDetails({ spot }: { spot: CandidateSpot }) {
+  const sky = spot.scores.deductions.filter((d) => d.key === "light" || d.key === "moon");
+  if (!sky.length) return null;
+  return (
+    <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs" aria-label="天光扣分">
+      {sky.map((d) => (
+        <span key={d.key}>
+          {d.label} {d.delta}
+        </span>
+      ))}
+      <span>{sky.at(-1)!.detail}</span>
+    </span>
+  );
 }
 
 function toneColor(level: "good" | "warn" | "bad" | "neutral"): string | undefined {
@@ -38,8 +51,8 @@ function toneColor(level: "good" | "warn" | "bad" | "neutral"): string | undefin
 
 function scoreTone(v: number | null): "good" | "warn" | "bad" | "neutral" {
   if (v === null) return "neutral";
-  if (v >= 68) return "good";
-  if (v >= 45) return "warn";
+  if (v >= DAILY_MIN_SCORE) return "good";
+  if (v >= 55) return "warn";
   return "bad";
 }
 
@@ -81,7 +94,7 @@ function jetTone(v: number | null): "good" | "warn" | "bad" | "neutral" {
 function precipTone(v: number | null): "good" | "warn" | "bad" | "neutral" {
   if (v === null) return "neutral";
   if (v < 15) return "good";
-  if (v < 35) return "warn";
+  if (v < 25) return "warn";
   return "bad";
 }
 
@@ -140,8 +153,8 @@ export function NightPlan({
   );
   const [modelView, setModelView] = useState<ModelView>("consensus");
   const [proClock, setProClock] = useState(true);
-  const time = (v: string | null) => localTime(s.zone, v);
   const good = !!s.recommendedStart;
+  const gap = s.windows[0]?.shortfallMinutes ?? 0;
 
   const modelCols = [
     {
@@ -159,7 +172,7 @@ export function NightPlan({
     },
     {
       key: "aifs" as const,
-      label: "EC AIFS (AI)",
+      label: s.aifs.referenceOnly ? "AIFS（仅供参考）" : "EC AIFS (AI)",
       available: s.aifs.available,
       index: s.aifs.summary?.stargazingIndex ?? null,
       cloud: s.aifs.nightAvgCloud?.total ?? null,
@@ -198,9 +211,9 @@ export function NightPlan({
     },
     {
       key: "consensus" as const,
-      label: "MAGI 整晚",
-      available: s.status !== "unavailable",
-      index: s.nightScore,
+      label: "MAGI 综合",
+      available: s.consensusCloud !== null,
+      index: s.scores.total,
       cloud: s.consensusCloud?.total ?? null,
       precip: s.atmosphere.precipProbPct,
       clearH: s.bestClearHours,
@@ -219,26 +232,32 @@ export function NightPlan({
     render: (p: TimelineSlot) => { text: string; color?: string };
   }> = [
     {
-      label: "当地时间",
-      render: (p) => ({ text: time(p.start) }),
+      label: "当地时间（中点）",
+      render: (p) => ({ text: slotTime(s.zone, p) }),
     },
     {
-      label: modelView === "consensus" ? "观星指数" : `${modelView.toUpperCase()} 指数`,
+      label: modelView === "consensus" ? "时片质量" : `${modelView.toUpperCase()} 指数`,
       render: (p) => {
         const m = slotMetricsForModel(p, modelView);
-        const v = (modelView === "consensus" && s.status === "unavailable") || s.isWater ? null : m.score;
+        const v = s.isWater ? null : m.score;
         return { text: v === null ? "—" : String(v), color: toneColor(scoreTone(v)) };
       },
     },
     {
+      label: "综合有效云量",
+      render: (p) => ({ text: pct(p.effectiveCloud) }),
+    },
+    {
       label: "综合可信度",
-      render: (p) => ({text:p.quality.confidence == null ? "—" : String(p.quality.confidence),
-        color:p.quality.missing.length ? "var(--eu-alert)" : toneColor(scoreTone(p.quality.confidence))}),
+      render: (p) => ({
+        text: p.quality.confidence == null ? "—" : String(p.quality.confidence),
+        color: p.quality.missing.length ? "var(--eu-alert)" : toneColor(scoreTone(p.quality.confidence)),
+      }),
     },
     {
       label: "预报提前量",
       proOnly: true,
-      render: (p) => ({text:p.quality.leadBand}),
+      render: (p) => ({ text: p.quality.leadBand }),
     },
     {
       label: modelView === "consensus" ? "总云量" : `${modelView.toUpperCase()} 总云`,
@@ -277,7 +296,10 @@ export function NightPlan({
       render: (p) => {
         const m = slotMetricsForModel(p, modelView);
         if (m.precipProb === null) {
-          return { text: m.missingPrecip ? "缺报" : "—", color: m.missingPrecip ? "var(--eu-accent)" : undefined };
+          return {
+            text: m.missingPrecip ? "缺报" : "—",
+            color: m.missingPrecip ? "var(--eu-accent)" : undefined,
+          };
         }
         return { text: pct(m.precipProb), color: toneColor(precipTone(m.precipProb)) };
       },
@@ -294,8 +316,11 @@ export function NightPlan({
       label: "视宁度",
       proOnly: true,
       render: (p) => {
-        const v = slotMetricsForModel(p, modelView).seeing;
-        return { text: num(v), color: toneColor(indexTone(v)) };
+        const { seeing: v, jetStreamKmh } = slotMetricsForModel(p, modelView);
+        return {
+          text: v != null && jetStreamKmh == null ? num(v) + "估" : num(v),
+          color: toneColor(indexTone(v)),
+        };
       },
     },
     {
@@ -364,17 +389,17 @@ export function NightPlan({
       label: "目标仰角",
       render: (p) => ({
         text: `${p.altitude}°`,
-        color: p.altitude >= 30 ? "var(--eu-mint)" : p.altitude < 15 ? "var(--eu-alert)" : undefined,
+        color: p.altitude >= 30 ? "var(--eu-mint)" : p.altitude < p.minimumAltitude ? "var(--eu-alert)" : undefined,
       }),
     },
     {
       label: "目标月距",
       render: (p) => {
-        if (p.moonAlt <= 0 || p.moonSep === null) return { text: "—", color: "var(--eu-muted)" };
+        if (p.altitude < p.minimumAltitude || p.moonAlt <= 0 || p.moonSep === null)
+          return { text: "—", color: "var(--eu-muted)" };
         return {
           text: `${p.moonSep}°`,
-          color:
-            p.moonSep < 30 ? "var(--eu-alert)" : p.moonSep < 60 ? "var(--eu-accent)" : "var(--eu-mint)",
+          color: p.moonSep < 30 ? "var(--eu-alert)" : p.moonSep < 60 ? "var(--eu-accent)" : "var(--eu-mint)",
         };
       },
     },
@@ -390,14 +415,14 @@ export function NightPlan({
         </strong>
         <div className="flex flex-wrap items-center gap-2">
           <span className="eva-card-note">
-            可用模型 {s.modelCount}/4 · 逐时一致度 {pct(s.modelAgreementPct)}
+            可用模型 {s.modelCount}/{s.decisionModelCount} · 逐时一致度 {pct(s.modelAgreementPct)}
           </span>
           <div className="eva-seg" role="group" aria-label="气象模型视角">
             {(
               [
                 { id: "consensus", label: "MAGI综合" },
                 { id: "ecmwf", label: "ECMWF" },
-                { id: "aifs", label: "AIFS(AI)" },
+                { id: "aifs", label: s.aifs.referenceOnly ? "AIFS（参考）" : "AIFS(AI)" },
                 { id: "icon", label: "ICON" },
                 { id: "gfs", label: "GFS" },
               ] as const
@@ -426,20 +451,77 @@ export function NightPlan({
       </div>
 
       <div className="p-3 space-y-3">
-        {s.status === "unavailable" && <p role="status">当晚资料或观测条件不足，已暂停评分与推荐。</p>}
-        <div className="flex flex-wrap gap-x-6 gap-y-2">
-          <b style={{ color: good ? "var(--eu-mint)" : "var(--eu-accent)" }}>
-            {good
-              ? "建议观测 " + localTime(s.zone, s.recommendedStart, true) + " – " + time(s.recommendedEnd)
-              : s.reason || "条件欠佳，暂不建议出行"}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <b>
+            {s.target} · {s.profile}
           </b>
-          {good && s.estDriveMin > 0 && (
-            <span>预计出发 {localTime(s.zone, s.leaveAt, true)} · 车程按直线距离估算</span>
+          <span>
+            {s.durationMode === "strict" ? "严格满足" : "弹性时长"} · 期望 {s.desiredMinutes} 分钟 · 准备{" "}
+            {s.setupMinutes} 分钟
+          </span>
+          <span>
+            最长连续 {s.longestMinutes} 分钟 · 可评估覆盖 {s.coveragePct}%
+          </span>
+          {!good && s.scoreStart && (
+            <span>
+              {s.tier === "reference" ? "参考时片" : "候选窗口"} {localRange(s.zone, s.scoreStart, s.scoreEnd)} ·{" "}
+              {s.scores.total} 分
+            </span>
           )}
-          <span>无月晴窗 {s.darkClearStart ? time(s.darkClearStart) + " – " + time(s.darkClearEnd) : "—"}</span>
         </div>
+        <div className="flex flex-wrap gap-x-6 gap-y-2" aria-label="拍摄建议">
+          <b style={{ color: good ? "var(--eu-mint)" : "var(--eu-accent)" }}>
+            拍摄建议 ·{" "}
+            {good
+              ? s.observationTag + " · " + localRange(s.zone, s.recommendedStart, s.recommendedEnd)
+              : s.reason || "暂无可推荐的拍摄窗口"}
+          </b>
+          {good && gap > 0 && (
+            <b style={{ color: "var(--eu-accent)" }}>
+              选取 {s.desiredMinutes - gap}/{s.desiredMinutes} 分钟 · 比期望短 {gap} 分钟
+            </b>
+          )}
+          {s.nextVisibleStart && (
+            <span>下次达到可见高度 {localTime(s.zone, s.nextVisibleStart, true)}（未考虑天气）</span>
+          )}
+          <span>
+            无月晴窗 {localRange(s.zone, s.darkClearStart, s.darkClearEnd)}
+          </span>
+        </div>
+        <p aria-label="出行建议">
+          <b>出行建议 · </b>{travelLabel(s)}
+        </p>
+        {s.potential && (
+          <p>
+            <b>机位潜力达成率 {s.potential.attainmentPct}%</b> · {s.tier === "reference" ? "参考时片" : "窗口"}
+            {s.scores.total} 分 / 理论上限 {s.potential.ceiling} 分。仅保留本底光害，其余条件按理想值计算。
+          </p>
+        )}
 
-        <ForecastTrust spot={s} format={(v,date) => localTime(s.zone,v,date)} />
+        {!!s.limitations.length && <p>当晚主要限制 · {s.limitations.join(" / ")}</p>}
+        {s.scoreAdvisories.map((note) => (
+          <p key={note} style={{ color: "var(--eu-accent)" }}>
+            评分时段 · {note}
+          </p>
+        ))}
+        <ForecastTrust spot={s} />
+        <p>各模型对比同一评分时段，其他气象指标为整晚概览。单模型分仅供参考。</p>
+        {s.scores.total !== null && (
+          <div className="flex flex-wrap gap-x-3 gap-y-1" aria-label="拍摄质量明细">
+            <b>
+              {s.profile} · {s.scores.total} / 100
+            </b>
+            {s.scores.deductions
+              .filter((d) => d.key !== "light" && d.key !== "moon")
+              .map((d) => (
+                <span key={d.key}>
+                  {d.label} {d.delta}
+                </span>
+              ))}
+            <SkyDetails spot={s} />
+            <span>日常拍摄从 {DAILY_MIN_SCORE} 分起推荐，须满足时长和预报要求。满时长且达到 85 分为优选。</span>
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full whitespace-nowrap text-center">
             <thead>
@@ -462,13 +544,9 @@ export function NightPlan({
             </thead>
             <tbody>
               <tr>
-                <th className="text-left">观星指数</th>
+                <th className="text-left">同目标同段评分</th>
                 {modelCols.map((col) => (
-                  <td
-                    key={col.key}
-                    className="font-bold"
-                    style={{ color: toneColor(scoreTone(col.index)) }}
-                  >
+                  <td key={col.key} className="font-bold" style={{ color: toneColor(scoreTone(col.index)) }}>
                     {col.index ?? "—"}
                   </td>
                 ))}
@@ -519,10 +597,19 @@ export function NightPlan({
             </tbody>
           </table>
           <p className="text-[11px] mt-1 mb-0" style={{ color: "var(--eu-muted)" }}>
-            * 综合云量权重为 IFS 32%、AIFS 28%、ICON 24%、GFS 16%。各模型独立计算天气和晴窗，降水缺报会中断晴窗。透明度可使用 GFS 能见度及共享空气质量数据。
-            {modelCols.map((col) => col.shared.length > 0 && (
-              <span className="ml-2" key={col.key}>{col.label} 引用{col.shared.join("、")}。</span>
-            ))}
+            * 综合云量按有效模型的相对权重计算。
+            {s.aifs.referenceOnly
+              ? "IFS、ICON、GFS 为 32∶24∶16，AIFS 仅供参考。"
+              : "IFS、AIFS、ICON、GFS 为 32∶28∶24∶16。"}
+            各模型独立计算天气和晴窗，降水缺报会中断晴窗。透明度可使用 GFS 能见度及共享空气质量数据。
+            {modelCols.map(
+              (col) =>
+                col.shared.length > 0 && (
+                  <span className="ml-2" key={col.key}>
+                    {col.label} 引用{col.shared.join("、")}。
+                  </span>
+                ),
+            )}
           </p>
         </div>
 
@@ -569,12 +656,15 @@ export function NightPlan({
               onChange={(e) => setValue(e.target.value)}
               placeholder="无月晴夜 SQM"
             />
-            <button>{!value && s.lightPollution.source === "CALIBRATED" ? "清除实测值" : "保存至收藏"}</button>
+            <button>
+              {!value && s.lightPollution.source === "CALIBRATED" ? "清除实测值" : "保存至收藏"}
+            </button>
           </form>
         </div>
         <p style={{ color: "var(--eu-muted)" }}>
-          逐时分按时段中点的目标高度估算，风速与高空急流单位 km/h。指定天体与银河模式参考对应方位 8 和 24
-          公里的光害分布。{s.horizonDeg ? "推荐时段已计入地形遮挡估算。" : "地形未核验，时段未扣除山体遮挡。"}请另行确认道路通行情况。
+          逐时分取小时中点所在时片，窗口按重叠时长计算。风速与高空急流单位 km/h。方位灯光只作提示。
+          {s.horizonDeg ? "推荐时段已计入地形遮挡估算。" : "地形未核验，时段未扣除山体遮挡。"}
+          请另行确认道路通行情况。
         </p>
       </div>
     </section>

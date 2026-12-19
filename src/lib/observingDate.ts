@@ -1,6 +1,11 @@
 import { TZDate } from "@date-fns/tz";
 import tzLookup from "tz-lookup";
-import SunCalc from "suncalc";
+import { Body, Equator, Horizon, Observer } from "astronomy-engine";
+
+export function isAstronomicalNight(date: Date, observer: Observer) {
+  const sun = Equator(Body.Sun, date, observer, true, true);
+  return Horizon(date, observer, sun.ra, sun.dec).altitude < -18;
+}
 
 export function zoneAt(lat: number, lon: number) {
   return tzLookup(lat, lon);
@@ -11,7 +16,7 @@ export function observingDate(lat: number, lon: number, now: Date, offset: numbe
   const zone = zoneAt(lat, lon);
   const local = new TZDate(now, zone);
   const noon = new TZDate(local.getFullYear(), local.getMonth(), local.getDate(), 12, zone);
-  const previous = local.getHours() < 12 && SunCalc.getPosition(now, lat, lon).altitude < -Math.PI / 10;
+  const previous = local.getHours() < 12 && isAstronomicalNight(now, new Observer(lat, lon, 0));
   noon.setDate(noon.getDate() + offset - Number(previous));
   return noon;
 }
@@ -26,4 +31,9 @@ export function shiftDate(noon: TZDate, days: number) {
 export function anchorObservingDate(lat: number, lon: number, anchor: TZDate) {
   const zone = zoneAt(lat, lon);
   return new TZDate(anchor.getFullYear(), anchor.getMonth(), anchor.getDate(), 12, zone);
+}
+
+export function observingDates(lat: number, lon: number, now: Date) {
+  const first = observingDate(lat, lon, now, 0);
+  return Array.from({ length: 5 }, (_, day) => shiftDate(first, day));
 }

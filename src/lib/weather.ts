@@ -1,7 +1,7 @@
 import type { HourlyPoint, ModelForecast, CloudLayers, ModelTiming } from "./types";
 import { memoizeAsync } from "./cache";
 import { round1 } from "./utils";
-import { voteForModel } from "./scoring";
+import { modelWeights, voteForModel } from "./scoring";
 
 type Model = ModelForecast["model"];
 type Data = { time: string[]; [key: string]: (number | null)[] | string[] };
@@ -100,8 +100,17 @@ function batch(url: string, n: number, model?: Model) {
 
 function parse(h?: Data) {
   const points = new Map<number, HourlyPoint>();
-  h?.time?.forEach((time, i) => {
-    const t = Date.parse(time.endsWith("Z") ? time : time + "Z");
+  if (!h) return points;
+  const times = h.time.map((time) => Date.parse(time.endsWith("Z") ? time : time + "Z"));
+  // Open-Meteo labels probability by the END of the preceding hour. Never
+  // shift instantaneous observations or bridge a gap with the next array row.
+  const rainByStart = new Map<number, number>();
+  times.forEach((t, i) => {
+    const rain = h.precipitation_probability?.[i];
+    if (Number.isFinite(t) && typeof rain === "number" && rain >= 0 && rain <= 100)
+      rainByStart.set(t - HOUR, rain);
+  });
+  times.forEach((t, i) => {
     if (!Number.isFinite(t)) return;
     const get = (key: string) => {
       const value = h[key]?.[i];
@@ -122,8 +131,8 @@ function parse(h?: Data) {
     const windSpeed80m = get("wind_speed_80m");
     const jetStreamKmh = get("wind_speed_250hPa");
     const visibility = get("visibility");
-    const visibilityKm = visibility === null || visibility < 0 ? null : round1(visibility / 1000);
-    const precipProb = pctField("precipitation_probability");
+    const visibilityKm = visibility === null || visibility < 0 ? null : visibility / 1000;
+    const precipProb = rainByStart.get(t) ?? null;
 
     if (
       cloudTotal === null &&
@@ -162,6 +171,35 @@ function parse(h?: Data) {
   });
   return points;
 }
+
+export function windShearOf(p: HourlyPoint & { windShear?: number | null }) {
+  if (p.windShear !== undefined) return p.windShear;
+  return p.windSpeed80m == null || p.windSpeed10m == null ? null : Math.abs(p.windSpeed80m - p.windSpeed10m);
+}
+export function dewSpreadOf(p: HourlyPoint & { dewSpreadC?: number | null }) {
+  if (p.dewSpreadC !== undefined) return p.dewSpreadC;
+  return p.temp == null || p.dewPoint == null ? null : Math.max(0, p.temp - p.dewPoint);
+}
+
+type MergedPoint = HourlyPoint & { windShear: number | null; dewSpreadC: number | null };
+function weightedMedian(
+  points: { raw: HourlyPoint; weight: number }[],
+  read: (p: HourlyPoint) => number | null,
+) {
+  const values = points
+    .flatMap(({ raw, weight }) => {
+      const value = read(raw);
+      return value == null ? [] : [{ value, weight }];
+    })
+    .sort((a, b) => a.value - b.value);
+  const half = values.reduce((sum, v) => sum + v.weight, 0) / 2;
+  let cumulative = 0;
+  for (const v of values) {
+    cumulative += v.weight;
+    if (cumulative >= half) return v.value;
+  }
+  return null;
+}
 export function elevationsFor(coords: { lat: number; lon: number }[]) {
   if (!coords.length) return Promise.resolve(null);
   const location =
@@ -178,7 +216,14 @@ export function elevationsFor(coords: { lat: number; lon: number }[]) {
   });
 }
 
-export async function weatherFor(coords: { lat: number; lon: number }[], now: Date) {
+export function validReport(p: HourlyPoint | undefined, timing: ModelTiming):
+  p is HourlyPoint & { cloudTotal: number; precipProb: number } {
+  return timing.freshness !== "stale" && p?.cloudTotal != null && p.precipProb != null;
+}
+
+export async function weatherFor(coords: { lat: number; lon: number }[], now: Date, includeAifs = true) {
+  // Keep all four series for comparison. Only these indices feed the merged forecast and decisions.
+  const decisionOrder = [2, 0, 1, 3].filter((i) => includeAifs || models[i] !== "aifs");
   const location =
     "latitude=" +
     coords.map((p) => p.lat.toFixed(4)).join(",") +
@@ -214,25 +259,36 @@ export async function weatherFor(coords: { lat: number; lon: number }[], now: Da
     const aq = air?.rows[i]?.hourly;
     const times = new Map(aq?.time?.map((s, j) => [Date.parse(s.endsWith("Z") ? s : s + "Z"), j]));
     const series = forecasts.map((f) => parse(f?.rows[i]?.hourly));
-    const merged = new Map<number, HourlyPoint>();
+    const timings = forecasts.map((batch) => timing(batch, Date.now()));
+    const merged = new Map<number, MergedPoint>();
     for (const t of new Set(series.flatMap((s) => [...s.keys()]))) {
-      // Priority for merged atmospheric point: ICON -> ECMWF -> AIFS -> GFS (GFS fills visibility).
-      const points = [series[2].get(t), series[0].get(t), series[1].get(t), series[3].get(t)].filter(
-        (p): p is HourlyPoint => !!p,
-      );
-      const point = { ...points[0] };
+      const active = decisionOrder.flatMap((index) => {
+        const p = series[index].get(t);
+        return validReport(p, timings[index])
+          ? [{ raw: p, weight: modelWeights[models[index]] }]
+          : [];
+      });
+      if (!active.length) continue;
+      const points = active.map(({ raw }) => raw);
+      // Calculate paired differences before aggregating, even if one of the
+      // models with ground wind has no upper-air observation.
+      const point: MergedPoint = {
+        ...points[0],
+        windSpeed10m: weightedMedian(active, (p) => p.windSpeed10m),
+        windSpeed80m: weightedMedian(active, (p) => p.windSpeed80m),
+        jetStreamKmh: weightedMedian(active, (p) => p.jetStreamKmh),
+        windShear: weightedMedian(active, windShearOf),
+        dewSpreadC: weightedMedian(active, dewSpreadOf),
+      };
       for (const key of [
         "cloudTotal",
         "cloudLow",
         "cloudMid",
         "cloudHigh",
         "visibilityKm",
-        "windSpeed10m",
-        "windSpeed80m",
         "temp",
         "humidity",
         "dewPoint",
-        "jetStreamKmh",
       ] as const)
         point[key] = points.find((p) => p[key] !== null)?.[key] ?? null;
       const j = times.get(t);
@@ -241,35 +297,46 @@ export async function weatherFor(coords: { lat: number; lon: number }[], now: Da
         ["pm25", "pm2_5"],
       ] as const) {
         const v = j === undefined ? null : aq?.[name]?.[j];
-        point[key] = typeof v === "number" ? v : null;
+        point[key] = typeof v === "number" && v >= 0 ? v : null;
       }
       const rain = points.flatMap((p) => (p.precipProb === null ? [] : [p.precipProb]));
       point.precipProb = rain.length ? Math.max(...rain) : null;
       merged.set(t, point);
     }
     return {
+      decisionOrder,
       series,
-      timings: forecasts.map((batch) => timing(batch, Date.now())),
+      timings,
       merged,
       elevation:
-        heights?.[i] ?? forecasts.find((f) => f?.rows[i]?.elevation != null)?.rows[i]?.elevation ?? null,
+        heights?.[i] ??
+        forecasts.find((f, j) => decisionOrder.includes(j) && f?.rows[i]?.elevation != null)?.rows[i]?.elevation ??
+        null,
     };
   });
 }
 export type Weather = Awaited<ReturnType<typeof weatherFor>>[number];
 export const HOUR = 3600000;
-export function nightModels(weather: Weather, start: number, end: number, sunset?: string | null, sunrise?: string | null): ModelForecast[] {
+export function nightModels(
+  weather: Weather,
+  start: number,
+  end: number,
+  sunset?: string | null,
+  sunrise?: string | null,
+): ModelForecast[] {
   return models.map((model, i) => {
     const [, , magiNode, label] = sources[model];
-    const chartStart = Math.min(Math.floor(start / HOUR) * HOUR - 4 * HOUR, sunset ? Date.parse(sunset) : start);
+    const chartStart = Math.min(
+      Math.floor(start / HOUR) * HOUR - 4 * HOUR,
+      sunset ? Date.parse(sunset) : start,
+    );
     const chartEnd = Math.max(end, chartStart + 24 * HOUR, sunrise ? Date.parse(sunrise) + HOUR : end);
-    const hourly = [...weather.series[i]]
-      .filter(([t]) => t >= chartStart && t < chartEnd)
-      .map(([, p]) => p);
+    const hourly = [...weather.series[i]].filter(([t]) => t >= chartStart && t < chartEnd).map(([, p]) => p);
     const active = hourly.filter(
       (p) => Date.parse(p.time) < end && Date.parse(p.time) + HOUR > start && end > start,
     );
-    const activeCloud = active.filter((p) => p.cloudTotal !== null);
+    const stale = weather.timings[i].freshness === "stale";
+    const activeCloud = active.filter((p) => validReport(p, weather.timings[i]));
     const duration = (p: HourlyPoint) =>
       Math.min(end, Date.parse(p.time) + HOUR) - Math.max(start, Date.parse(p.time));
     const span = activeCloud.reduce((s, p) => s + duration(p), 0);
@@ -278,21 +345,26 @@ export function nightModels(weather: Weather, start: number, end: number, sunset
     const cloud: CloudLayers | null = span
       ? { total: mean("cloudTotal"), low: mean("cloudLow"), mid: mean("cloudMid"), high: mean("cloudHigh") }
       : null;
-    const available = !!cloud && span >= (end - start) * 0.6;
-    const knownPrecip = active.flatMap((p) => (p.precipProb === null ? [] : [p.precipProb]));
-    const missingRain =
-      active.reduce((ms, p) => ms + (p.precipProb === null ? 0 : duration(p)), 0) < end - start;
-    const maxPrecip = knownPrecip.length ? Math.max(...knownPrecip) : 25;
-    const nativeVote = cloud && available ? voteForModel(cloud, maxPrecip) : null;
-    const { vote, reason } = nativeVote
-      ? missingRain && nativeVote.vote === "APPROVED"
-        ? { vote: "CAUTION" as const, reason: "部分时段降水概率缺报" }
-        : nativeVote
-      : knownPrecip.length && maxPrecip >= 40
-        ? { vote: "ABORT" as const, reason: `降水风险 ${Math.round(maxPrecip)}% · 云量缺报` }
-        : { vote: "CAUTION" as const, reason: "当晚覆盖不足" };
+    const available = !!cloud;
+    const knownPrecip = activeCloud.map((p) => p.precipProb!);
+    const missingRain = span < end - start;
+    const maxPrecip = knownPrecip.length ? Math.max(...knownPrecip) : null;
+    const nativeVote = cloud && maxPrecip != null ? voteForModel(cloud, maxPrecip) : null;
+    const isolatedRain = active.some(
+      (p) => p.cloudTotal === null && p.precipProb != null && p.precipProb >= 25,
+    );
+    const { vote, reason } = stale
+      ? { vote: "CAUTION" as const, reason: "预报延迟，未参与共识" }
+      : nativeVote
+        ? missingRain && nativeVote.vote === "APPROVED"
+          ? { vote: "CAUTION" as const, reason: "部分时段云量或降水缺报" }
+          : nativeVote
+        : isolatedRain
+          ? { vote: "CAUTION" as const, reason: "单独报雨，云量缺报，未参与共识" }
+          : { vote: "CAUTION" as const, reason: "当晚覆盖不足" };
     return {
       model,
+      referenceOnly: !weather.decisionOrder.includes(i),
       timing: weather.timings[i],
       magiNode,
       label,

@@ -1,6 +1,7 @@
 import { compassLabel, sightColors, type SightlineTimeline } from "@/lib/mapOverlay";
 import type { CandidateSpot } from "@/lib/types";
-import { localTime, pct } from "./NightPlan";
+import { pct } from "./NightPlan";
+import { localRange, localTime } from "@/lib/localTime";
 
 export function MapTimeline({
   spot,
@@ -20,7 +21,8 @@ export function MapTimeline({
   const { frames, preferred, runs } = timeline;
   const f = frames[index];
   if (!f) return <div className="map-time">{spot.reason || "无可用天文暗夜"}</div>;
-  const time = (i: number, date = false) => localTime(spot.zone, new Date(frames[i].time).toISOString(), date);
+  const time = (i: number, date = false) =>
+    localTime(spot.zone, frames[i].time, date);
   const label = spot.targetPlan?.name ?? f.target;
   const color = sightColors[f.state];
   const targets = frames.flatMap((frame, i) => (frames[i - 1]?.target === frame.target ? [] : [i]));
@@ -38,7 +40,7 @@ export function MapTimeline({
             {focused ? "返回全图" : "聚焦机位"}
           </button>
           <button type="button" onClick={() => select(preferred)}>
-            {spot.recommendedStart ? "回到推荐" : "最高点"}
+            {spot.recommendedStart ? "回到推荐" : spot.scoreStart ? "回到评分" : "最高点"}
           </button>
         </div>
       </div>
@@ -47,9 +49,9 @@ export function MapTimeline({
           {targets.map((i, k) => {
             const end = targets[k + 1] ?? frames.length;
             const current = index >= i && index < end;
-            const usable = frames
-              .slice(i, end)
-              .findIndex((frame) => frame.state === "best" || frame.state === "usable");
+            const best = frames.slice(i, end).findIndex((frame) => frame.state === "best");
+            const usable =
+              best >= 0 ? best : frames.slice(i, end).findIndex((frame) => frame.state === "usable");
             return (
               <button
                 type="button"
@@ -116,15 +118,23 @@ export function MapTimeline({
         </span>
       </div>
       <div className="flex flex-wrap gap-x-3 mt-1">
+        <span>时片 {f.score ?? "—"} 分</span>
         <span>逐时预报</span>
-        <span>云量 {pct(f.slot.cloud)}</span>
+        <span>
+          云量 {pct(f.slot.cloud)} · 有效 {pct(f.slot.effectiveCloud)}
+        </span>
         <span>降水 {pct(f.slot.precipProb)}</span>
         <span>可信度 {f.slot.quality.confidence ?? "—"}</span>
         <span>AOD {f.slot.aod?.toFixed(2) ?? "—"}</span>
       </div>
+      {f.slot.quality.advisories.map((note) => (
+        <p key={note} style={{ color: "var(--eu-accent)" }}>
+          {note}
+        </p>
+      ))}
       {(f.state === "best" || f.state === "usable") && run.last > run.first && (
         <div style={{ color }}>
-          可拍方向 {time(run.first)}–{time(run.last)} · {degrees(frames[run.first].azimuth)} →{" "}
+          可拍方向 {localRange(spot.zone, frames[run.first].time, frames[run.last].time)} · {degrees(frames[run.first].azimuth)} →{" "}
           {degrees(frames[run.last].azimuth)}
         </div>
       )}

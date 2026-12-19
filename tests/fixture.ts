@@ -1,5 +1,6 @@
+import { PNG } from "pngjs";
 export type Scenario = "rain" | "cloud" | "missing" | "one" | "outage" | "clear" | "noRainData";
-export function fixture(scenario: Scenario) {
+export function fixture(scenario: Scenario, visibility = 13600) {
   return async (input: RequestInfo | URL) => {
     const url = new URL(String(input));
     const model = url.searchParams.get("models");
@@ -20,7 +21,7 @@ export function fixture(scenario: Scenario) {
         precipitation_probability: hours.map((i) =>
           scenario === "noRainData" ? null : scenario === "rain" && i >= 48 ? 100 : 0,
         ),
-        visibility: hours.map(() => (model === "gfs_seamless" ? 13600 : null)),
+        visibility: hours.map(() => (model === "gfs_seamless" ? visibility : null)),
         temperature_2m: hours.map(() => 12),
         dew_point_2m: hours.map(() => 3),
         relative_humidity_2m: hours.map(() => 50),
@@ -31,4 +32,13 @@ export function fixture(scenario: Scenario) {
     };
     return Response.json(n === 1 ? data : Array(n).fill(data));
   };
+}
+
+// A known unobstructed horizon and good transparency for planning tests.
+// Missing-tile tests continue to use fixture() directly.
+const flat = new PNG({ width: 256, height: 256 });
+flat.data.fill(Buffer.from([128, 50, 0, 255]));
+const tile = new Uint8Array(PNG.sync.write(flat));
+export function flatTerrain(input: RequestInfo | URL) {
+  return String(input).includes("/terrarium/") ? new Response(tile) : null;
 }
