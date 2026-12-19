@@ -1,0 +1,23 @@
+// Only retain successful loads. Shared work is independent of any one browser request.
+export function memoizeAsync<T>(limit: number, ttl: number) {
+  const entries = new Map<string, { until: number; value: Promise<T> }>();
+  return (
+    key: string,
+    load: () => Promise<T>,
+    valid: (value: T) => boolean = (value: T) => value != null,
+  ) => {
+    const cached = entries.get(key);
+    if (cached && cached.until > Date.now()) return cached.value;
+    entries.delete(key);
+    if (entries.size >= limit) entries.delete(entries.keys().next().value!);
+    const discard = () => {
+      if (entries.get(key)?.value === value) entries.delete(key);
+    };
+    const value = Promise.resolve().then(load);
+    entries.set(key, { until: Date.now() + ttl, value });
+    value.then((result) => {
+      if (!valid(result)) discard();
+    }, discard);
+    return value;
+  };
+}

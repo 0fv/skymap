@@ -1,0 +1,13 @@
+import "@fontsource/shippori-mincho-b1/latin-800.css";
+import "@fontsource/barlow-condensed/latin-500.css";
+import "@fontsource/barlow-condensed/latin-700.css";
+import "@fontsource/league-gothic/latin-400.css";
+import "@fontsource/newsreader/latin-600.css";
+import "@fontsource/newsreader/latin-700.css";
+import "@fontsource/share-tech-mono/latin-400.css";
+import "@fontsource/archivo/latin-400.css";
+import "@fontsource/courier-prime/latin-400.css";
+import "@fontsource/courier-prime/latin-700.css";
+import "@fontsource/geist/latin-400.css";
+import "@fontsource/geist-mono/latin-400.css";
+import "./fonts.css";

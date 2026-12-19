@@ -1,0 +1,254 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: #060405;
+  color: #f4e8dc;
+  min-height: 100vh;
+}
+
+.eva-map-marker {
+  background: transparent !important;
+  border: none !important;
+}
+
+.eva-topo-base-layer {
+  filter: invert(0.9) hue-rotate(180deg) brightness(0.72) contrast(1.12);
+}
+
+.eva-viirs-layer {
+  mix-blend-mode: screen;
+}
+
+.eva-ir-sat-layer {
+  mix-blend-mode: screen;
+  filter: contrast(1.18) saturate(0.85);
+}
+
+/* Always display X-axis time labels on both Line and Bar charts in NERV Original theme */
+.eu-lc .eu-lc-xlabel,
+.eu-bc .eu-bc-xlabel {
+  display: block !important;
+  fill: var(--eu-accent, #ffa31a);
+  font-family: var(--eva-mono), monospace;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.92;
+}
+
+.eu-shell[data-fui] .eu-lc .eu-lc-xlabel,
+.eu-shell[data-fui] .eu-bc .eu-bc-xlabel {
+  fill: var(--eu-muted, #9f9fa9);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+/* Field Night-Vision Red Mode: preserves dark adaptation under dark skies */
+.eva-red-night-vision .eu-shell {
+  --eu-bg: #050101 !important;
+  --eu-surface: #0a0202 !important;
+  --eu-surface-2: #140404 !important;
+  --eu-accent: #e02018 !important;
+  --eu-accent-ink: #1a0202 !important;
+  --eu-border: rgba(224, 32, 24, 0.55) !important;
+  --eu-border-soft: rgba(224, 32, 24, 0.25) !important;
+  --eu-ink: #e86b62 !important;
+  --eu-muted: rgba(232, 107, 98, 0.65) !important;
+  --eu-mint: #ff4438 !important;
+  --eu-blue: #d62d24 !important;
+  --eu-alert: #ff261b !important;
+  --eu-glow: 0 0 8px rgba(224, 32, 24, 0.35) !important;
+}
+
+.eva-red-night-vision .leaflet-container {
+  filter: sepia(1) hue-rotate(-52deg) saturate(3.2) brightness(0.68) !important;
+}
+
+.leaflet-container {
+  background: #060405 !important;
+  font-family: var(--eva-mono), monospace !important;
+}
+
+.leaflet-control-zoom a {
+  background-color: #0b0607 !important;
+  color: #f08724 !important;
+  border-color: rgba(240, 135, 36, 0.5) !important;
+  border-radius: 0 !important;
+}
+
+.leaflet-control-zoom a:hover {
+  background-color: #f08724 !important;
+  color: #060405 !important;
+}
+
+/* Custom Evangelion hazard stripe bar */
+.eva-hazard-bar {
+  height: 6px;
+  background: repeating-linear-gradient(-45deg, var(--eu-accent) 0 8px, var(--eu-bg) 8px 16px);
+}
+
+.eva-hazard-bar-alert {
+  height: 6px;
+  background: repeating-linear-gradient(-45deg, var(--eu-alert) 0 8px, var(--eu-bg) 8px 16px);
+}
+
+/* MAGI Chamfered Chamber */
+.eva-magi-chamber {
+  clip-path: polygon(0 0, 100% 0, 100% 82%, 88% 100%, 12% 100%, 0 82%);
+  border: 2px solid var(--eu-accent);
+  padding: 10px 12px 14px;
+  transition: transform 0.15s ease;
+}
+
+.eva-magi-chamber[data-vote="APPROVED"] {
+  background: rgba(94, 227, 155, 0.14);
+  border-color: var(--eu-mint);
+}
+
+.eva-magi-chamber[data-vote="CAUTION"] {
+  background: rgba(240, 135, 36, 0.15);
+  border-color: var(--eu-accent);
+}
+
+.eva-magi-chamber[data-vote="ABORT"] {
+  background: rgba(227, 28, 24, 0.18);
+  border-color: var(--eu-alert);
+}
+
+.night-plan {
+  color: var(--eu-ink);
+  background: var(--eu-surface);
+  border: 1px solid var(--eu-border);
+  font-family: var(--eva-mono), monospace;
+}
+.night-plan strong,
+.night-plan th {
+  color: var(--eu-accent);
+}
+.night-plan th,
+.night-plan td {
+  padding: 5px 9px;
+  border: 1px solid var(--eu-border-soft);
+}
+.night-plan th {
+  position: sticky;
+  left: 0;
+  background: var(--eu-surface-2);
+}
+.night-plan input,
+.night-plan button {
+  padding: 5px 9px;
+  border: 1px solid var(--eu-border);
+  background: var(--eu-surface-2);
+}
+.night-plan button {
+  cursor: pointer;
+  color: var(--eu-accent);
+}
+.eu-shell main[aria-busy="true"] {
+  opacity: 0.55;
+}
+.eu-shell main .grid > * {
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .eu-shell header {
+    gap: 8px;
+  }
+  .eu-shell button {
+    min-height: 34px;
+  }
+  .eu-shell header > div,
+  .eu-shell .flex-wrap > .flex {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .eu-shell main .grid-cols-5 {
+    grid-template-columns: repeat(5, minmax(96px, 1fr));
+    overflow-x: auto;
+  }
+  .eu-shell main .eu-sync-ro-v {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+  .eu-shell main .eu-sync-ro-sub {
+    white-space: normal;
+  }
+  .eu-shell main .eva-magi-chamber {
+    padding: 8px 5px 12px;
+    overflow-wrap: anywhere;
+  }
+}
+.spot-ranking {
+  min-width: 840px;
+}
+.spot-ranking th {
+  white-space: nowrap;
+}
+.spot-ranking td:nth-child(2) {
+  min-width: 230px;
+}
+.map-pin {
+  display: none;
+}
+@media (max-width: 768px) {
+  .eu-shell header .city-search {
+    flex: 1 0 100%;
+    max-width: none;
+    flex-wrap: nowrap;
+  }
+  .city-search input {
+    font-size: 16px;
+  }
+  .map-detail {
+    display: none;
+  }
+  .map-pin {
+    display: grid;
+    place-items: center;
+    background: #080708;
+    border: 1px solid;
+    border-radius: 50%;
+    width: 26px;
+    height: 26px;
+    transform: translate(-50%, -50%);
+    font-size: 11px;
+  }
+  .spot-ranking {
+    min-width: 0;
+  }
+  .spot-ranking thead {
+    display: none;
+  }
+  .spot-ranking tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 6px;
+    align-items: center;
+  }
+  .spot-ranking td {
+    padding: 4px 6px;
+    font-size: 11px;
+  }
+  .spot-ranking td:nth-child(2) {
+    grid-column: 1/-1;
+    grid-row: 2;
+    min-width: 0;
+  }
+  .spot-ranking td:nth-child(9) {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .spot-ranking td:nth-child(4)::before {
+    content: "EC ";
+  }
+  .spot-ranking td:nth-child(5)::before {
+    content: "ICON ";
+  }
+  .spot-ranking td:nth-child(6)::before {
+    content: "GFS ";
+  }
+}
