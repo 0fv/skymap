@@ -53,3 +53,18 @@ export function destinationPoint(
     lon: Math.round(((((lon2 * 180) / Math.PI + 540) % 360) - 180) * 10000) / 10000,
   };
 }
+
+export function latLonToTilePixel(lat: number, lon: number, zoom: number) {
+  const clampedLat = clamp(lat, -85.0511, 85.0511);
+  const n = Math.pow(2, zoom);
+  const xFloat = (((lon + 180) % 360 + 360) % 360) / 360 * n;
+  const latRad = (clampedLat * Math.PI) / 180;
+  const yFloat = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+
+  const tileX = Math.floor(xFloat) % n;
+  const tileY = Math.floor(yFloat);
+  const px = clamp(Math.floor((xFloat - tileX) * 256), 0, 256 - 1);
+  const py = clamp(Math.floor((yFloat - tileY) * 256), 0, 256 - 1);
+
+  return { tileX, tileY, px, py };
+}

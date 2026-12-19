@@ -1,14 +1,16 @@
 import {memoizeAsync} from "./cache";
 import type { SavedSpot } from "./types";
+import { elevationsFor } from "./weather";
 import { sampleLightPollutionBatch } from "./lightPollution";
 import { destinationPoint, haversineKm, round1 } from "./utils";
 
 export interface RealSpotCandidate {
-  sqm?:number;
+  sqm?: number;
   id: string;
   name: string;
   category: string;
   accessNote: string;
+  isWater?: boolean;
   source: "CURATED" | "OSM_POI" | "GEO_FILL" | "SAVED";
   sector: string;
   bearing: string;
@@ -39,6 +41,8 @@ const CURATED_SPOTS: CuratedSpot[] = [
   { name: "密云金山岭长城东段", category: "古迹暗夜", accessNote: "长城剪影银河经典机位 · 景区外有停车场 · 东北光害低", lat: 40.6762, lon: 117.2435 },
   { name: "怀柔汤河口镇白河峡谷", category: "峡谷暗夜", accessNote: "距京 1.5h · 公路沿线多处宽阔停车带 · 避开城区光罩", lat: 40.7289, lon: 116.6292 },
   { name: "丰宁坝上草原 (大滩镇)", category: "高原草原", accessNote: "海拔 1450m · 草原地平线极低 · 华北顶级暗夜拍星地", lat: 41.5528, lon: 115.9667 },
+  { name: "内蒙明安图射电观测基地", category: "天文台", accessNote: "海拔 1300m · 中科院射电日像仪阵列 · 草原科幻星空机位", lat: 42.1167, lon: 115.2667 },
+  { name: "塞罕坝 / 乌兰布统草原", category: "高原草原", accessNote: "海拔 1500–1800m · 华北经典暗夜露营与银河摄影地", lat: 42.0667, lon: 117.1667 },
   { name: "张家口草原天路 (桦皮岭)", category: "高山草原", accessNote: "海拔 1900m+ · 风车银河经典前景 · 柏油路直达", lat: 41.1583, lon: 115.4321 },
   { name: "蔚县小五台山北麓", category: "高山暗夜", accessNote: "京西深山低光害 · 山谷安静 · 夜间行车注意落石", lat: 39.9612, lon: 115.0258 },
   { name: "易县易水湖西岸观景台", category: "湖畔暗夜", accessNote: "保定/北京西南方向 · 湖面开阔 · 适合秋季银河", lat: 39.3267, lon: 115.3245 },
@@ -77,16 +81,34 @@ const CURATED_SPOTS: CuratedSpot[] = [
   { name: "香港西贡万宜水库东坝", category: "水库暗夜", accessNote: "香港最佳观星地 · 东向太平洋 · 设专业天文公园", lat: 22.3625, lon: 114.3742 },
 
   // ==================== 川渝 ====================
-  { name: "雅安达瓦更扎观景台", category: "高山观景台", accessNote: "海拔 3866m · 360° 雪山银河云海 · 极高透明度", lat: 30.6778, lon: 102.6339 },
+  { name: "成都龙泉山丹景台", category: "近郊观景台", accessNote: "距成都 1h 内 · 东向视野开阔 · 适合月面与行星观测", lat: 30.3825, lon: 104.3167 },
+  { name: "都江堰赵公山观景平台", category: "近郊山地", accessNote: "距成都 1.5h · 经典云海星空徒步露营点 · 避开主城光害", lat: 30.8667, lon: 103.5500 },
+  { name: "都江堰龙池高山营地", category: "近郊山地", accessNote: "距成都 1.5–2h · 自然保护区外围 · 生态好光害低", lat: 31.0167, lon: 103.5333 },
+  { name: "彭州九峰山 / 龙门山镇", category: "近郊山地", accessNote: "距成都 1.5h · 避开盆地核心光害 · 适合周末夜拍", lat: 31.2689, lon: 103.7812 },
+  { name: "崇州鸡冠山暗夜营地", category: "山地观星", accessNote: "距成都 2h · 崇州最高峰周边 · 原始森林低光害", lat: 30.7833, lon: 103.2667 },
+  { name: "大邑西岭雪山日月坪", category: "高山观景台", accessNote: "距成都 2–2.5h · 海拔 3200m · 高于盆地低云层", lat: 30.6833, lon: 103.2833 },
+  { name: "邛崃天台山正天台", category: "山地观星", accessNote: "距成都 2h · 海拔 1400–1800m · 夏季萤火虫与星空兼得", lat: 30.4100, lon: 103.1400 },
+  { name: "汶川卧龙甘海子草甸", category: "高山草甸", accessNote: "距成都 2.5h · 海拔 2500m · 群山环抱低光害", lat: 31.1500, lon: 103.0300 },
+  { name: "理县浮云牧场", category: "高山暗夜", accessNote: "距成都 2.5h · 海拔 2600m · 云海与星空同框 · 住宿便利", lat: 31.4200, lon: 103.4700 },
+  { name: "理县孟屯河谷 (高桥沟)", category: "峡谷暗夜", accessNote: "距成都 3h · 成熟高原露营谷地 · 视野纯净", lat: 31.5500, lon: 103.3500 },
+  { name: "洪雅瓦屋山 / 雅女湖", category: "山地湖畔", accessNote: "成都西南 2.5h · 山区光害低 · 湖景倒影开阔", lat: 29.6889, lon: 102.9522 },
+  { name: "峨眉山雷洞坪 / 金顶", category: "高山云海", accessNote: "海拔 2400–3077m · 常高于四川盆地低云逆温层", lat: 29.5205, lon: 103.3328 },
+  { name: "理小路贝母山平台", category: "高山垭口", accessNote: "海拔 4400m+ · 川西新晋高原星空公路 · 极佳透明度", lat: 31.2300, lon: 102.8900 },
   { name: "甘孜巴朗山垭口 (熊猫王国之巅)", category: "高山垭口", accessNote: "海拔 4480m · 柏油国道直达 · 川西顶级暗夜与云海", lat: 30.9035, lon: 102.8992 },
   { name: "四姑娘山猫鼻梁观景台", category: "高山观景台", accessNote: "海拔 3500m · 正对幺妹峰 · 国道停车即拍", lat: 30.9612, lon: 102.8256 },
-  { name: "雅安牛背山 / 四人同", category: "高山暗夜", accessNote: "海拔 3500m+ · 贡嘎雪山星空圣地 · 注意高反防寒", lat: 29.7589, lon: 102.3189 },
-  { name: "康定折多山 / 鱼子西", category: "高原观景台", accessNote: "海拔 4200m · 极致 Bortle 1-2 暗夜 · 雪山银河绝佳", lat: 30.0885, lon: 101.6625 },
-  { name: "洪雅瓦屋山 / 雅女湖", category: "山地湖畔", accessNote: "成都西南 2.5h · 山区光害低 · 湖景倒影开阔", lat: 29.6889, lon: 102.9522 },
-  { name: "彭州九峰山 / 龙门山镇", category: "近郊山地", accessNote: "距成都 1.5h · 避开盆地核心光害 · 适合周末夜拍", lat: 31.2689, lon: 103.7812 },
-  { name: "成都龙泉山丹景台", category: "近郊观景台", accessNote: "距成都 1h 内 · 东向视野开阔 · 适合月面与行星观测", lat: 30.3825, lon: 104.3167 },
-  { name: "峨眉山雷洞坪 / 金顶", category: "高山云海", accessNote: "海拔 2400–3077m · 常高于四川盆地低云逆温层", lat: 29.5205, lon: 103.3328 },
+  { name: "雅安达瓦更扎观景台", category: "高山观景台", accessNote: "海拔 3866m · 360° 雪山银河云海 · 极高透明度", lat: 30.6778, lon: 102.6339 },
+  { name: "雅安汉源轿顶山", category: "高山观景台", accessNote: "海拔 3552m · 大相岭顶级暗夜平台 · 云少空气干爽", lat: 29.4000, lon: 102.8700 },
   { name: "理县毕棚沟 / 鹧鸪山垭口", category: "高山垭口", accessNote: "海拔 4000m · 成都西北方向 · 高原晴夜率远高于盆地", lat: 31.8425, lon: 102.6712 },
+  { name: "雅安牛背山星云营地", category: "高山暗夜", accessNote: "海拔 3666m · 亚洲 360° 观景平台 · 贡嘎雪山银河圣地", lat: 29.7800, lon: 102.2600 },
+  { name: "泸定华尖山观景台", category: "高山暗夜", accessNote: "海拔 3500m+ · 毗邻牛背山 · 银河拱桥与云海顶级机位", lat: 29.8000, lon: 102.3667 },
+  { name: "泸定冷碛四人同", category: "高山暗夜", accessNote: "海拔 3510m · 牛背山姊妹峰 · 山顶平坦适合扎营拍星", lat: 29.5333, lon: 102.2667 },
+  { name: "石棉王岗坪星空营地", category: "高山暗夜", accessNote: "海拔 2400–3000m · 正对贡嘎群峰 · 牧云庄营地配套完善", lat: 29.3500, lon: 102.2400 },
+  { name: "康定红海子 (加呷腊)", category: "高原圣湖", accessNote: "海拔 4200m · S434 公路直达 · 湖面雪山星轨倒影", lat: 30.1200, lon: 101.8300 },
+  { name: "康定斯丁措", category: "高原圣湖", accessNote: "海拔 4290m · 康定机场旁 · 雅拉雪山星空镜像绝佳", lat: 30.0290, lon: 101.8880 },
+  { name: "康定折多山 / 鱼子西", category: "高原观景台", accessNote: "海拔 4100–4298m · 极致 Bortle 1-2 暗夜 · 360° 雪山银河", lat: 30.0300, lon: 101.8500 },
+  { name: "康定格底拉姆天空之城", category: "高原观景台", accessNote: "海拔 4200m · 灯塔与贡嘎/雅拉雪山银河拱桥热门机位", lat: 30.0700, lon: 101.5300 },
+  { name: "康定塔公草原", category: "高原草原", accessNote: "海拔 3730m · 雅拉雪山与白塔前景 · 视野无遮挡", lat: 30.3300, lon: 101.5800 },
+  { name: "甘孜稻城海子山 / 亚丁", category: "暗夜保护区", accessNote: "海拔 3700–4400m · 高海拔天文台集群 · 川西顶级暗夜", lat: 29.1333, lon: 100.3000 },
   { name: "重庆武隆仙女山大草原", category: "高山草原", accessNote: "海拔 1900m · 重庆周边最受欢迎避暑观星地 · 柏油路直达", lat: 29.4912, lon: 107.7425 },
   { name: "重庆南川金佛山西坡", category: "高山暗夜", accessNote: "海拔 2000m+ · 距重庆 1.5h · 高于盆地雾霾层", lat: 29.0289, lon: 107.1812 },
   { name: "重庆万盛黑山谷 / 青年汇巅峰乐园", category: "山地观星", accessNote: "重庆南侧高山 · 光害较低 · 停车便利", lat: 28.8685, lon: 106.9812 },
@@ -119,6 +141,8 @@ const CURATED_SPOTS: CuratedSpot[] = [
   { name: "青海冷湖赛什腾山天文基地", category: "天文台", accessNote: "世界级光学天文台址 · 晴夜率与视宁度亚洲顶级", lat: 38.6068, lon: 93.8961 },
   { name: "敦煌鸣沙山 / 雅丹魔鬼城", category: "戈壁暗夜", accessNote: "极度干燥少云 · 戈壁地貌银河绝佳", lat: 40.5189, lon: 93.2356 },
   { name: "宁夏中卫沙坡头腾格里沙漠", category: "沙漠暗夜", accessNote: "著名沙漠星空营地 · 干燥晴夜率极高 · 公路直达营地", lat: 37.4589, lon: 105.0012 },
+  { name: "西藏阿里暗夜公园", category: "暗夜公园", accessNote: "中国首家国际暗夜公园 · 海拔 4700m · 世界级暗夜与视宁度", lat: 32.4833, lon: 80.0833 },
+  { name: "新疆新源那拉提空中草原", category: "高山草原", accessNote: "海拔 1800–2200m · 天山雪岭与草原暗夜 · 极低光害", lat: 43.3000, lon: 84.1667 },
   { name: "新疆博乐赛里木湖西岸", category: "高原圣湖", accessNote: "大西洋最后一滴眼泪 · 海拔 2073m · 顶级雪山湖畔暗夜", lat: 44.5989, lon: 81.1425 },
 
   // ==================== 山东 / 东北 / 福建 / 广西 / 海南 ====================
@@ -190,7 +214,7 @@ async function fetchOsmSpots(
   lon: number,
   radiusKm: number
 ): Promise<Array<{ name: string; category: string; accessNote: string; lat: number; lon: number }>> {
-  const rMeters = Math.min(Math.round(radiusKm * 1000), 140000);
+  const rMeters = Math.round(radiusKm * 1000);
   const query = `[out:json][timeout:4];
 (
   node["man_made"="observatory"]["name"](around:${rMeters},${lat},${lon});
@@ -290,7 +314,9 @@ export async function discoverRealCandidateSpots(
   lat: number,
   lon: number,
   radiusKm: number,
-  savedSpots: SavedSpot[] = []
+  savedSpots: SavedSpot[] = [],
+  originIsWater = false,
+  mode: "balanced" | "darksky" | "nearby" = "balanced",
 ): Promise<RealSpotCandidate[]> {
   const maxSpots = 13;
   const minSeparationKm = Math.max(8, radiusKm * 0.11);
@@ -299,8 +325,9 @@ export async function discoverRealCandidateSpots(
     {
       id: "P-00",
       name: `${originName} (原点)`,
-      category: "观测原点",
-      accessNote: "当前定位/搜索基准点",
+      category: originIsWater ? "海域点选" : "观测原点",
+      accessNote: originIsWater ? "海域坐标，仅作气象参考" : "当前定位/搜索基准点",
+      isWater: originIsWater,
       source: "GEO_FILL",
       sector: "SEC-00",
       bearing: "CENTER",
@@ -310,18 +337,29 @@ export async function discoverRealCandidateSpots(
     },
   ];
 
-  // Tier 0: Include user's saved favorite spots (within 350km or anywhere if explicitly saved)
+  // Tier 0: Include user's saved favorite spots strictly within radiusKm, preserving water status.
   for (const fav of savedSpots.slice(0, 8)) {
-    const dist = Math.round(haversineKm(lat, lon, fav.lat, fav.lon));
-    if (dist > Math.max(radiusKm * 1.6, 300)) continue;
-    if(haversineKm(lat,lon,fav.lat,fav.lon)<0.05){selected[0].sqm=fav.sqm;continue;}
+    const exactDist = haversineKm(lat, lon, fav.lat, fav.lon);
+    if (exactDist < 0.05) {
+      selected[0].sqm = fav.sqm;
+      if (fav.isWater || fav.category === "海域点选") {
+        selected[0].isWater = true;
+        selected[0].category = "海域点选";
+        selected[0].accessNote = fav.accessNote || "海域坐标，仅作气象参考";
+      }
+      continue;
+    }
+    if (exactDist > radiusKm) continue;
+    const dist = Math.round(exactDist);
     const brng = bearingCode(lat, lon, fav.lat, fav.lon);
+    const isWater = Boolean(fav.isWater || fav.category === "海域点选");
     selected.push({
       id: `F-${String(selected.length).padStart(2, "0")}`,
       name: fav.name,
-      sqm:fav.sqm,
-      category: "★ 我的收藏",
-      accessNote: fav.accessNote || "个人收藏观星机位",
+      sqm: fav.sqm,
+      category: isWater ? "海域点选" : "★ 我的收藏",
+      accessNote: fav.accessNote || (isWater ? "海域坐标，仅作气象参考" : "个人收藏观星机位"),
+      isWater,
       source: "SAVED",
       sector: `FAV-${brng}`,
       bearing: brng,
@@ -331,93 +369,76 @@ export async function discoverRealCandidateSpots(
     });
   }
 
+  // Check whether origin P-00 itself is over water (runs in parallel with Tier 2/3)
+  const originGeoPromise = selected[0].isWater
+    ? Promise.resolve({ name: null as string | null, isWater: true })
+    : geoCache([selected[0].lat, selected[0].lon].join(), () => reverseGeocodePlace(lat, lon), (r) => !!r.name || r.isWater);
+
   const isFarEnough = (cLat: number, cLon: number, minKm = minSeparationKm) =>
     selected.every((s) => haversineKm(s.lat, s.lon, cLat, cLon) >= minKm);
 
-  // Tier 1: Curated verified stargazing sites within radiusKm (slightly relaxed max 1.15x so famous spots right on the rim aren't missed)
-  const curatedInRange = CURATED_SPOTS.map((s) => ({
-    ...s,
-    dist: haversineKm(lat, lon, s.lat, s.lon),
-  }))
-    .filter((s) => s.dist >= 5 && s.dist <= radiusKm * 1.15)
-    .sort((a, b) => a.dist - b.dist);
-
-  for (const s of curatedInRange) {
-    if (selected.length >= maxSpots) break;
-    if (!isFarEnough(s.lat, s.lon, Math.min(7, minSeparationKm))) continue;
-    const brng = bearingCode(lat, lon, s.lat, s.lon);
+  // Form the pool before applying the 13-site limit. Never displace the origin or saved sites.
+  const inRange = (s: CuratedSpot) => {
+    const dist = haversineKm(lat, lon, s.lat, s.lon);
+    const bearing = bearingCode(lat, lon, s.lat, s.lon);
+    const ring = Math.min(2, Math.floor(3 * dist / radiusKm));
+    return { ...s, dist, bearing, ring };
+  };
+  const curated = CURATED_SPOTS.map(inRange)
+    .filter(s => s.dist >= 5 && s.dist <= radiusKm && isFarEnough(s.lat, s.lon, 7))
+    .map(s => ({...s, source: "CURATED" as const}));
+  const remaining = maxSpots - selected.length;
+  const needOsm = curated.length < remaining || new Set(curated.map(s => s.ring)).size < 3;
+  const cacheKey = [lat, lon, radiusKm].join();
+  const osm = needOsm
+    ? await osmCache(cacheKey, () => osmCooldown(cacheKey, () => fetchOsmSpots(lat, lon, radiusKm)), r => r.length > 0)
+    : [];
+  const pool = [
+    ...curated,
+    ...osm.map(inRange)
+      .filter(s => s.dist >= Math.max(10, radiusKm * 0.14) && s.dist <= radiusKm)
+      .map(s => ({...s, source: "OSM_POI" as const})),
+  ];
+  const [lights, heights] = pool.length > remaining
+    ? await Promise.all([sampleLightPollutionBatch(pool), elevationsFor(pool)])
+    : [[], null] as const;
+  const ranked = pool.map((s, i) => {
+    const light = lights[i];
+    const darkness = light && light.source !== "ESTIMATED" ? (5 - light.bortle) / 4 : 0;
+    const height = Math.min(1, Math.max(0, heights?.[i] ?? 0) / 3000);
+    const quality = darkness * (mode === "darksky" ? 48 : 24) + height * 12
+      - s.dist / radiusKm * (mode === "nearby" ? 42 : mode === "darksky" ? 3 : 14)
+      + (s.source === "CURATED" ? 10 : s.category === "天文台" || s.category === "高山垭口" ? 6 : 0);
+    return {...s, quality};
+  });
+  // Weighted round-robin among radial bands. Each nonempty band gets a chance before repeating.
+  const weights = mode === "nearby" ? [3, 2, 1] : mode === "darksky" ? [1, 2, 3] : [1, 1, 1];
+  const counts = [0, 0, 0];
+  while (selected.length < maxSpots) {
+    const eligible = ranked.filter(s => isFarEnough(s.lat, s.lon, s.source === "CURATED" ? 7 : minSeparationKm)
+      && !selected.some(t => t.name === s.name));
+    if (!eligible.length) break;
+    const priority = (s: typeof ranked[number]) => {
+      const similar = selected.filter(t => t.bearing === s.bearing).length;
+      const gap = Math.min(...selected.map(t => Math.abs(t.distanceKm - s.dist)));
+      return s.quality - 10 * similar + Math.min(1, gap / (radiusKm / 6)) * 8;
+    };
+    eligible.sort((a,b) => counts[a.ring] / weights[a.ring] - counts[b.ring] / weights[b.ring]
+      || priority(b) - priority(a) || a.dist - b.dist);
+    const s = eligible[0];
+    counts[s.ring]++;
     selected.push({
       id: `P-${String(selected.length).padStart(2, "0")}`,
       name: s.name,
       category: s.category,
       accessNote: s.accessNote,
-      source: "CURATED",
-      sector: `SITE-${brng}`,
-      bearing: brng,
+      source: s.source,
+      sector: `${s.source === "CURATED" ? "SITE" : "OSM"}-${s.bearing}`,
+      bearing: s.bearing,
       distanceKm: Math.round(s.dist),
       lat: s.lat,
       lon: s.lon,
     });
-  }
-
-  // Tier 2: Supplement with live OSM POIs (pre-ranked by NASA VIIRS darkness + POI quality!)
-  if (selected.length < maxSpots) {
-    const cacheKey=[lat,lon,radiusKm].join();
-    const osmRaw = await osmCache(cacheKey,()=>osmCooldown(cacheKey,()=>fetchOsmSpots(lat,lon,radiusKm)),r=>r.length>0);
-    const filteredOsm = osmRaw
-      .map((o) => ({ ...o, dist: haversineKm(lat, lon, o.lat, o.lon) }))
-      .filter((o) => o.dist >= Math.max(10, radiusKm * 0.14) && o.dist <= radiusKm)
-      .slice(0, 32);
-
-    if (filteredOsm.length > 0) {
-      const lpList = await sampleLightPollutionBatch(
-        filteredOsm.map((o) => ({
-          lat: o.lat,
-          lon: o.lon,
-          distanceKm: o.dist,
-          elevationM: 200,
-        }))
-      );
-
-      const priority = (cat: string) =>
-        cat === "天文台"
-          ? 25
-          : cat === "高山垭口"
-          ? 20
-          : cat === "露营地"
-          ? 16
-          : cat === "观景台"
-          ? 14
-          : 10;
-
-      const rankedOsm = filteredOsm
-        .map((o, i) => ({
-          ...o,
-          bortle: lpList[i]?.bortle ?? 5,
-          radiance: lpList[i]?.radiance ?? 60,
-          rankScore: priority(o.category) + (10 - (lpList[i]?.bortle ?? 5)) * 8,
-        }))
-        .sort((a, b) => b.rankScore - a.rankScore);
-
-      for (const o of rankedOsm) {
-        if (selected.length >= maxSpots) break;
-        if (!isFarEnough(o.lat, o.lon, minSeparationKm)) continue;
-        if (selected.some((s) => s.name === o.name)) continue;
-        const brng = bearingCode(lat, lon, o.lat, o.lon);
-        selected.push({
-          id: `P-${String(selected.length).padStart(2, "0")}`,
-          name: o.name,
-          category: o.category,
-          accessNote: o.accessNote,
-          source: "OSM_POI",
-          sector: `OSM-${brng}`,
-          bearing: brng,
-          distanceKm: Math.round(o.dist),
-          lat: round1(o.lat * 10000) / 10000,
-          lon: round1(o.lon * 10000) / 10000,
-        });
-      }
-    }
   }
 
   // Tier 3: ONLY if we still have fewer than 7 real spots, run VIIRS Dark-Corridor Pre-Screening
@@ -487,6 +508,13 @@ export async function discoverRealCandidateSpots(
         lon: item.lon,
       });
     }
+  }
+
+  const originGeo = await originGeoPromise;
+  if (originGeo.isWater) {
+    selected[0].isWater = true;
+    selected[0].category = "海域点选";
+    selected[0].accessNote = "海域坐标，仅作气象参考";
   }
 
   return selected;

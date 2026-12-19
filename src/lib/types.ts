@@ -9,6 +9,7 @@ export interface SavedSpot {
   lon: number;
   category: string;
   accessNote: string;
+  isWater?: boolean;
 }
 
 export interface SpaceWeatherInfo {
@@ -37,6 +38,7 @@ export interface NightForecastSummary {
   moonIllumPct: number;
   avgCloudPct: number | null;
   bestScore: number | null;
+  confidence: number | null;
   bestName: string | null;
   grade: "S" | "A" | "B" | "C" | "D";
 }
@@ -52,7 +54,7 @@ export interface HourlyPoint {
   time: string;
   aod: number | null;
   pm25: number | null;
-  cloudTotal: number;
+  cloudTotal: number | null;
   cloudLow: number | null;
   cloudMid: number | null;
   cloudHigh: number | null;
@@ -66,15 +68,58 @@ export interface HourlyPoint {
   precipProb: number | null;
 }
 
+export interface ModelScoreSummary {
+  stargazingIndex: number | null;
+  clearHours: number;
+  avgEffCloud: number | null;
+  maxPrecipProb: number | null;
+  transparencyIndex: number | null;
+  seeingIndex: number | null;
+  sharedFields: string[];
+  coveragePct?: number;
+  missingPrecipHours?: number;
+}
+
+export interface ModelTiming {
+  runAt: string | null;
+  publishedAt: string | null;
+  fetchedAt: string | null;
+  cacheAgeMinutes: number | null;
+  freshness: "fresh" | "stale" | "unknown" | "offline";
+}
+
+export interface HourQuality {
+  confidence: number | null;
+  leadBand: "0–24h" | "24–48h" | "48–72h" | "72h+";
+  modelCount: number;
+  missing: string[];
+  cloudSpread: number | null;
+  rainSpread: number | null;
+}
+
+export interface ObservingWindow {
+  start: string;
+  end: string;
+  score: number;
+  confidence: number;
+  modelCount: number;
+  moonFree: boolean;
+  rain: number;
+  departureRain: number | null;
+  travelRain: number | null;
+}
+
 export interface ModelForecast {
-  model: "ecmwf" | "icon" | "gfs";
-  magiNode: "MELCHIOR-1" | "BALTHASAR-2" | "CASPER-3";
+  timing: ModelTiming;
+  model: "ecmwf" | "aifs" | "icon" | "gfs";
+  magiNode: "MELCHIOR-1" | "AIFS-AI" | "BALTHASAR-2" | "CASPER-3";
   label: string;
   available: boolean;
   nightAvgCloud: CloudLayers | null;
   hourly: HourlyPoint[];
   magiVote: MagiVote;
   voteReason: string;
+  summary?: ModelScoreSummary;
 }
 
 export interface LightPollutionInfo {
@@ -145,11 +190,89 @@ export interface SpotScores {
   proximity: number;
 }
 
+export interface ModelTimelineSlot {
+  score: number | null;
+  cloud: number | null;
+  cloudLow: number | null;
+  cloudMid: number | null;
+  cloudHigh: number | null;
+  precipProb: number | null;
+  transparency: number | null;
+  seeing: number | null;
+  humidity: number | null;
+  dewSpreadC: number | null;
+  windSpeed10m: number | null;
+  jetStreamKmh: number | null;
+  missingPrecip?: boolean;
+}
+
+export interface TimelineSlot {
+  quality: HourQuality;
+  start: string;
+  end: string;
+  score: number | null;
+  cloud: number | null;
+  cloudLow: number | null;
+  cloudMid: number | null;
+  cloudHigh: number | null;
+  transparency: number | null;
+  seeing: number | null;
+  humidity: number | null;
+  dewSpreadC: number | null;
+  windSpeed10m: number | null;
+  jetStreamKmh: number | null;
+  precipProb: number | null;
+  moonAlt: number;
+  moonSep: number | null;
+  target: string;
+  track: string;
+  minimumAltitude: number;
+  clear: boolean;
+  aod: number | null;
+  altitude: number;
+  azimuth: number;
+  modelScores?: { ecmwf: number | null; aifs: number | null; icon: number | null; gfs: number | null };
+  modelClouds?: { ecmwf: number | null; aifs: number | null; icon: number | null; gfs: number | null };
+  models?: {
+    ecmwf: ModelTimelineSlot | null;
+    aifs: ModelTimelineSlot | null;
+    icon: ModelTimelineSlot | null;
+    gfs: ModelTimelineSlot | null;
+  };
+}
+
+export interface TargetPlanInfo {
+  code: string;
+  name: string;
+  type: string;
+  constellation: string;
+  magnitude: string;
+  riseTime: string | null;
+  setTime: string | null;
+  transitTime: string | null;
+  transitAltitudeDeg: number;
+  maxAltitudeDeg: number;
+  nightMaxAltitudeDeg: number;
+  nightPeakTime: string | null;
+  minMoonSeparationDeg: number | null;
+  avgAzimuthDeg: number;
+  directionLabel: string;
+  directionGlow: number | null;
+  horizonObstructionDeg: number | null;
+  observableStart: string | null;
+  observableEnd: string | null;
+  observableHours: number;
+  clearObservableStart: string | null;
+  clearObservableEnd: string | null;
+  clearObservableHours: number;
+}
+
 export interface CandidateSpot {
   id: string;
   name: string;
   category: string;
   accessNote: string;
+  isWater?: boolean;
   source: "CURATED" | "OSM_POI" | "GEO_FILL" | "SAVED";
   sector: string;
   bearing: string;
@@ -158,8 +281,10 @@ export interface CandidateSpot {
   lat: number;
   lon: number;
   elevationM: number | null;
+  horizonDeg?: number[] | null;
   lightPollution: LightPollutionInfo;
   ecmwf: ModelForecast;
+  aifs: ModelForecast;
   icon: ModelForecast;
   gfs: ModelForecast;
   consensusCloud: CloudLayers | null;
@@ -170,21 +295,18 @@ export interface CandidateSpot {
   zone: string;
   moon: MoonInfo;
   twilight: TwilightWindow;
-  timeline: Array<{
-    start: string;
-    end: string;
-    score: number | null;
-    cloud: number | null;
-    moonAlt: number;
-    target: string;
-    altitude: number;
-  }>;
+  timeline: TimelineSlot[];
+  nightScore: number | null;
+  forecastConfidence: number | null;
+  windows: ObservingWindow[];
+  worstDisagreement: string | null;
   leaveAt: string | null;
   recommendedStart: string | null;
   recommendedEnd: string | null;
   darkClearStart: string | null;
   darkClearEnd: string | null;
   targets: SkyTarget[];
+  targetPlan?: TargetPlanInfo | null;
   atmosphere: AtmosphericInfo;
   scores: SpotScores;
   grade: "S" | "A" | "B" | "C" | "D";
@@ -195,6 +317,7 @@ export interface CandidateSpot {
   magiConsensus: MagiVote;
   magiVotes: {
     melchior: MagiVote;
+    aifs: MagiVote;
     balthasar: MagiVote;
     casper: MagiVote;
   };
@@ -222,6 +345,7 @@ export interface ScanResponse {
   radiusKm: number;
   mode: "balanced" | "darksky" | "nearby";
   targetMode: TargetMode;
+  targetCode?: string | null;
   dayOffset: number;
   fiveNights: NightForecastSummary[];
   spaceWeather: SpaceWeatherInfo;

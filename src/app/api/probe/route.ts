@@ -1,17 +1,19 @@
 import { NextResponse } from "next/server";
 import { evaluate } from "@/lib/forecast";
+import { fetchTerrainHorizon } from "@/lib/horizon";
 import { sampleLightPollutionBatch } from "@/lib/lightPollution";
+import { observingDate } from "@/lib/observingDate";
 import { json, weatherFor } from "@/lib/weather";
-import { readOptions } from "@/lib/request";
+import { readOptionsAsync } from "@/lib/request";
 import { haversineKm } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: Request) {
-  const { lat, lon, originLat, originLon, savedSpots, settings, dayOffset } = readOptions(request);
+async function handleProbe(request: Request) {
+  const { lat, lon, originLat, originLon, savedSpots, settings, dayOffset } = await readOptionsAsync(request);
   const now = new Date();
   const distKm = Math.round(haversineKm(originLat, originLon, lat, lon));
-  const [weather, light, geoRaw] = await Promise.all([
-    weatherFor([{ lat, lon }], now),
+  const [weather, light, geoRaw, horizonDeg] = await Promise.all([
+    weatherFor(distKm ? [{ lat, lon }, { lat: originLat, lon: originLon }] : [{ lat, lon }], now),
     sampleLightPollutionBatch(
       [{ lat, lon, sqm: savedSpots.find((s) => haversineKm(lat, lon, s.lat, s.lon) < 0.05)?.sqm }],
       true,
@@ -20,6 +22,7 @@ export async function GET(request: Request) {
       `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&localityLanguage=zh`,
       2800,
     ),
+    fetchTerrainHorizon(lat, lon),
   ]);
   const isWater = Boolean(geoRaw && !geoRaw.countryName);
   const locParts = [geoRaw?.principalSubdivision, geoRaw?.city, geoRaw?.locality].filter(
@@ -31,6 +34,7 @@ export async function GET(request: Request) {
       ? locParts.slice(-2).join(" · ")
       : `自选点 (${lat.toFixed(3)}°, ${lon.toFixed(3)}°)`;
 
+  const anchorDate = observingDate(originLat, originLon, now, dayOffset);
   const spot = evaluate(
     {
       id: "PROBE",
@@ -39,6 +43,7 @@ export async function GET(request: Request) {
       accessNote: isWater
         ? "当前点击位于水域/海洋，仅作气象与光害参考"
         : `自定义点选坐标 ${lat.toFixed(4)}°, ${lon.toFixed(4)}° · 距基准点 ${distKm}km`,
+      isWater,
       source: "GEO_FILL",
       sector: "CUSTOM-PROBE",
       bearing: "CUSTOM",
@@ -51,6 +56,17 @@ export async function GET(request: Request) {
     settings,
     now,
     dayOffset,
+    anchorDate,
+    horizonDeg,
+    weather[1] ?? weather[0],
   );
   return NextResponse.json({ spot });
+}
+
+export async function GET(request: Request) {
+  return handleProbe(request);
+}
+
+export async function POST(request: Request) {
+  return handleProbe(request);
 }

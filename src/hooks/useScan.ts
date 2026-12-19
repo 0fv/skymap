@@ -5,18 +5,46 @@ import { haversineKm } from "@/lib/utils";
 
 const key = "terra_astro_saved_spots_v1";
 const fallback = { name: "北京（默认）", lat: 39.9042, lon: 116.4074 };
-type City = typeof fallback;
+type City = { name: string; lat: number; lon: number; isWater?: boolean };
 type Geo = City & { displayName: string; id: number };
 const same = (a: City, b: City) => haversineKm(a.lat, a.lon, b.lat, b.lon) < 0.05;
 function favorites(items: SavedSpot[]) {
-  return JSON.stringify(items.map(({ lat, lon, name, sqm }) => ({ lat, lon, name, sqm })));
+  return JSON.stringify(
+    items.map(({ lat, lon, name, sqm, category, accessNote, isWater }) => ({
+      lat,
+      lon,
+      name,
+      sqm,
+      category,
+      accessNote,
+      isWater: Boolean(isWater || category === "海域点选"),
+    })),
+  );
+}
+
+async function probeAt(
+  lat: number,
+  lon: number,
+  scanBody: string,
+  signal: AbortSignal,
+): Promise<CandidateSpot> {
+  const base = JSON.parse(scanBody);
+  const res = await fetch("/api/probe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...base, originLat: base.lat, originLon: base.lon, lat, lon }),
+    signal,
+  });
+  if (!res.ok) throw new Error("锁定机位刷新失败，请重试或解除锁定");
+  return (await res.json()).spot;
 }
 
 export function useScan() {
-  const [origin, setOrigin] = useState(fallback);
+  const [origin, setOrigin] = useState<City>(fallback);
   const [radiusKm, setRadiusKm] = useState(120);
   const [mode, setMode] = useState<ScanResponse["mode"]>("balanced");
   const [targetMode, setTargetMode] = useState<TargetMode>("deepsky");
+  const [targetCode, setTargetCode] = useState<string | null>(null);
   const [dayOffset, setDayOffset] = useState(0);
   const [savedSpots, setSavedSpots] = useState<SavedSpot[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -31,12 +59,16 @@ export function useScan() {
   const [ready, setReady] = useState(false);
   const [version, refresh] = useState(0);
   const locationId = useRef(0);
-  const savedFocus = useRef<City | null>(null);
+  const pinned = useRef<City | null>(null);
+  const [locked, setLocked] = useState(false);
+  const pin = useCallback((point: City | null) => {
+    pinned.current = point;
+    setLocked(!!point);
+  }, []);
   const scan = useRef<AbortController | null>(null);
   const probe = useRef<AbortController | null>(null);
 
   const runScan = useCallback(() => {
-    savedFocus.current = null;
     ++locationId.current;
     scan.current?.abort();
     probe.current?.abort();
@@ -47,12 +79,13 @@ export function useScan() {
   }, []);
   const handleSelectCity = useCallback(
     (city: City) => {
+      pin(null);
       setOrigin(city);
       setSearchQuery("");
       setResults([]);
       runScan();
     },
-    [runScan],
+    [runScan, pin],
   );
   const locate = useCallback(
     (initial = false) => {
@@ -129,6 +162,19 @@ export function useScan() {
     };
   }, [searchQuery]);
   const customSpots = favorites(savedSpots);
+  const body = JSON.stringify({
+    lat: origin.lat,
+    lon: origin.lon,
+    name: origin.name,
+    originIsWater: Boolean(origin.isWater),
+    radius: radiusKm,
+    mode,
+    targetMode,
+    targetCode,
+    day: dayOffset,
+    customSpots: JSON.parse(customSpots),
+  });
+
   useEffect(() => {
     if (!ready) return;
     const c = new AbortController();
@@ -137,29 +183,30 @@ export function useScan() {
     setProbing(null);
     setLoading(true);
     setError(null);
-    const params = new URLSearchParams({
-      lat: String(origin.lat),
-      lon: String(origin.lon),
-      name: origin.name,
-      radius: String(radiusKm),
-      mode,
-      targetMode,
-      day: String(dayOffset),
-      customSpots,
-    });
     (async () => {
       try {
-        const res = await fetch("/api/scan?" + params, { signal: c.signal, cache: "no-store" });
+        const res = await fetch("/api/scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+          signal: c.signal,
+          cache: "no-store",
+        });
         if (!res.ok) throw new Error("扫描失败 HTTP " + res.status);
         const next: ScanResponse = await res.json();
         if (c.signal.aborted) return;
+        const focus = pinned.current;
+        // Candidate IDs are reassigned on every scan. Preserve the coordinate even outside the new radius.
+        const match =
+          focus &&
+          next.spots.find(
+            (s) => s.lat.toFixed(4) === focus.lat.toFixed(4) && s.lon.toFixed(4) === focus.lon.toFixed(4),
+          );
+        const extra = focus && !match ? await probeAt(focus.lat, focus.lon, body, c.signal) : null;
+        if (c.signal.aborted) return;
         setData(next);
-        setProbed(null);
-        const focus = savedFocus.current;
-        savedFocus.current = null;
-        select(
-          (focus ? next.spots.find((s) => same(s, focus))?.id : null) ?? next.bestSpotId ?? next.spots[0].id,
-        );
+        setProbed(extra);
+        select(extra?.id ?? match?.id ?? next.bestSpotId ?? next.spots[0].id);
       } catch (e) {
         if (!c.signal.aborted) {
           setData(null);
@@ -170,11 +217,12 @@ export function useScan() {
       }
     })();
     return () => c.abort();
-  }, [origin, radiusKm, mode, targetMode, dayOffset, customSpots, version, ready]);
+  }, [body, version, ready]);
 
   const setSelectedSpotId = (id: string) => {
     probe.current?.abort();
     setProbing(null);
+    pin(id === "PROBE" ? probedSpot : (data?.spots.find((s) => s.id === id) ?? null));
     select(id);
   };
   const handleProbePoint = async (lat: number, lon: number) => {
@@ -184,22 +232,10 @@ export function useScan() {
     probe.current = c;
     setProbing({ lat, lon });
     setError(null);
-    const params = new URLSearchParams({
-      lat: String(lat),
-      lon: String(lon),
-      originLat: String(origin.lat),
-      originLon: String(origin.lon),
-      radius: String(radiusKm),
-      mode,
-      targetMode,
-      day: String(dayOffset),
-      customSpots,
-    });
     try {
-      const res = await fetch("/api/probe?" + params, { signal: c.signal });
-      if (!res.ok) throw new Error();
-      const { spot } = await res.json();
+      const spot = await probeAt(lat, lon, body, c.signal);
       if (!c.signal.aborted) {
+        pin(spot);
         setProbed(spot);
         select("PROBE");
       }
@@ -226,13 +262,14 @@ export function useScan() {
             sqm,
             category: spot.category,
             accessNote: spot.accessNote,
+            isWater: Boolean(spot.isWater || spot.category === "海域点选"),
             id: "fav-" + Date.now(),
           },
           ...remaining,
         ];
     try {
       localStorage.setItem(key, JSON.stringify(next));
-      savedFocus.current = spot;
+      if (!pinned.current) pin(spot);
       setSavedSpots(next);
     } catch {
       setError("浏览器未允许保存收藏");
@@ -243,6 +280,7 @@ export function useScan() {
     radiusKm,
     mode,
     targetMode,
+    targetCode,
     dayOffset,
     savedSpots,
     searchQuery,
@@ -251,6 +289,15 @@ export function useScan() {
     searching,
     data,
     selectedSpotId,
+    locked,
+    unlock: () => {
+      pin(null);
+      probe.current?.abort();
+      setProbing(null);
+      setProbed(null);
+      if (data) select(data.bestSpotId ?? data.spots[0].id);
+      else runScan();
+    },
     setSelectedSpotId,
     probedSpot,
     probingCoord,
@@ -266,6 +313,7 @@ export function useScan() {
     setRadiusKm,
     setMode,
     setTargetMode,
+    setTargetCode,
     setDayOffset,
   };
 }

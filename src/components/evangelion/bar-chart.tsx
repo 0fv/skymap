@@ -65,6 +65,7 @@ export interface EvaBarChartProps {
   footer?: ReactNode;
   footerNote?: ReactNode;
   ranges?: { label: string; points: number }[];
+  tooltipLabel?: (row: AreaDatum) => string;
   formatX?: (v: number | string) => string;
   formatY?: (v: number) => string;
   className?: string;
@@ -109,6 +110,7 @@ export function EvaBarChart({
   footer,
   footerNote,
   ranges,
+  tooltipLabel,
   formatX = (v) => String(v),
   formatY = (v) => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(Math.round(v))),
   className,
@@ -177,6 +179,7 @@ export function EvaBarChart({
     const base = padT + ih;
     const n = rows.length;
     const band = iw / Math.max(1, n);
+    const missing = rows.map(r => series.every(s => !Number.isFinite(Number(r[s.key]))));
     const base0 = rows.map((r) => series.map((s) => Number(r[s.key]) || 0));
     // spike mode (spike is set, true or false): a calm scale where the tallest
     // resting column sits at 1/spikeScale of the plot; the spike slams every
@@ -266,7 +269,7 @@ export function EvaBarChart({
     // the columns hitting the ceiling this frame: a white cap where each one lands
     const impacts = tot.map((_, i) => i).filter(strike);
     const ceilingHit = impacts.length > 0;
-    return { W, H, padL, padT, iw, ih, base, band, x0, y, bars, plate, level, impacts, ceilingHit, caps, topTicks, axisTicks, guides, yTicks, every, vals, n };
+    return { missing, W, H, padL, padT, iw, ih, base, band, x0, y, bars, plate, level, impacts, ceilingHit, caps, topTicks, axisTicks, guides, yTicks, every, vals, n };
   }, [rows, series, width, height, axes, hi, warn, alert, spike, spikeScale, clock, stagger]);
 
   const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -352,7 +355,7 @@ export function EvaBarChart({
               </text>
             ))}
 
-          {hover != null && (
+          {hover != null && rows[hover] && (
             <rect className="eu-bc-hover" x={geo.x0(hover)} y={geo.padT} width={geo.band} height={geo.ih} />
           )}
 
@@ -444,6 +447,9 @@ export function EvaBarChart({
             />
           )}
 
+          {geo.missing.map((missing, i) => missing && (
+            <text key={i} x={geo.x0(i) + geo.band / 2} y={geo.base - 8} textAnchor="middle" fill="var(--eu-muted)" fontSize={12}>×</text>
+          ))}
           {/* the floor: a mint tick ruler (Original), a hairline (Modern, Mono) */}
           <g className="eu-bc-axis">
             <line className="eu-bc-axis-line" x1={geo.padL} x2={geo.padL + geo.iw} y1={geo.base + 1} y2={geo.base + 1} />
@@ -468,14 +474,14 @@ export function EvaBarChart({
             ) : null,
           )}
         </svg>
-        {hover != null && (
+        {hover != null && rows[hover] && (
           <div className="eu-ac-tip" style={tipLeft ? { right: geo.W - hx + 12 } : { left: hx + 12 }}>
-            <div className="eu-ac-tip-x">{formatX(rows[hover][xKey])}</div>
+            <div className="eu-ac-tip-x">{tooltipLabel?.(rows[hover]) ?? formatX(rows[hover][xKey])}</div>
             {series.map((s, k) => (
               <div key={s.key} className="eu-ac-tip-row" data-tone={toneOf(s, k)}>
                 <i />
                 <span>{s.label}</span>
-                <b>{formatY(geo.vals[hover][k])}</b>
+                <b>{geo.missing[hover] ? "—" : formatY(geo.vals[hover][k])}</b>
               </div>
             ))}
           </div>

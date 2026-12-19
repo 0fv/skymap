@@ -23,26 +23,13 @@ export function SpotRanking({
   setSelectedSpotId: (id: string) => void;
 }) {
   return (
-    <div
-      className="xl:col-span-8 overflow-x-auto"
-      style={{
-        background: "var(--eu-surface)",
-        border: "1.5px solid var(--eu-border)",
-      }}
-    >
-      <div
-        className="px-3.5 py-2.5 flex items-center justify-between text-xs"
-        style={{
-          background: "var(--eu-surface-2)",
-          borderBottom: "1px solid var(--eu-border)",
-          fontFamily: "var(--eva-mono), monospace",
-        }}
-      >
-        <span className="font-bold flex items-center gap-1.5" style={{ color: "var(--eu-accent)" }}>
+    <div className="eva-card xl:col-span-8 overflow-x-auto">
+      <div className="eva-card-head">
+        <span className="eva-card-title">
           <MapPin className="w-3.5 h-3.5" />
           周边 {data.radiusKm}KM 观星候选点战术排行 // SECTOR RANKING
         </span>
-        <span style={{ color: "var(--eu-muted)" }}>共 {data.spots.length} 个采样扇区 · 点击行切换遥测</span>
+        <span className="eva-card-note">共 {data.spots.length} 个采样扇区 · 点击行切换遥测</span>
       </div>
 
       <table
@@ -59,8 +46,9 @@ export function SpotRanking({
           >
             <th className="px-3 py-2">排名/编号</th>
             <th className="px-3 py-2">真实观测点与车程</th>
-            <th className="px-3 py-2">综合分</th>
+            <th className="px-3 py-2">窗口 / 整晚</th>
             <th className="px-3 py-2">EC云量</th>
+            <th className="px-3 py-2">AIFS(AI)</th>
             <th className="px-3 py-2">ICON云量</th>
             <th className="px-3 py-2">GFS云量</th>
             <th className="px-3 py-2">光害</th>
@@ -80,21 +68,19 @@ export function SpotRanking({
                   if (e.key === "Enter") setSelectedSpotId(spot.id);
                 }}
                 onClick={() => setSelectedSpotId(spot.id)}
-                className="cursor-pointer transition-colors hover:bg-[rgba(240,135,36,0.12)]"
-                style={{
-                  background: isSelected ? "rgba(240,135,36,0.18)" : "transparent",
-                  borderBottom: "1px solid var(--eu-border-soft)",
-                }}
+                className="eva-row"
+                data-selected={isSelected}
+                style={{ borderBottom: "1px solid var(--eu-border-soft)" }}
               >
                 <td className="px-3 py-2 font-bold whitespace-nowrap">
                   <span style={{ color: isBest ? "var(--eu-mint)" : "var(--eu-muted)" }}>#{idx + 1}</span>{" "}
                   <span style={{ color: isBest ? "var(--eu-mint)" : "var(--eu-ink)" }}>{spot.id}</span>
                   {isBest && (
                     <span
-                      className="ml-1.5 px-1 py-0.2 text-[10px]"
+                      className="ml-1.5 px-1 py-0.5 text-[10px]"
                       style={{
                         background: "var(--eu-mint)",
-                        color: "#060405",
+                        color: "var(--eu-accent-ink)",
                       }}
                     >
                       BEST
@@ -105,7 +91,7 @@ export function SpotRanking({
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="font-bold">{spot.name}</span>
                     <span
-                      className="px-1 py-0.2 text-[10px]"
+                      className="px-1 py-0.5 text-[10px]"
                       style={{
                         border: "1px solid var(--eu-border-soft)",
                         color: spot.source === "CURATED" ? "var(--eu-mint)" : "var(--eu-accent)",
@@ -135,9 +121,11 @@ export function SpotRanking({
                   </span>{" "}
                   <span className="text-[10px]" style={{ color: "var(--eu-muted)" }}>
                     {spot.status === "unavailable" ? "" : "(" + spot.grade + ")"}
+                    <span className="block text-[10px]">{spot.recommendedStart ? "窗口" : "整晚"} · 可信度 {spot.forecastConfidence ?? "—"}</span>
                   </span>
                 </td>
                 <td className="px-3 py-2">{pct(spot.ecmwf.nightAvgCloud?.total)}</td>
+                <td className="px-3 py-2">{pct(spot.aifs.nightAvgCloud?.total)}</td>
                 <td className="px-3 py-2">{pct(spot.icon.nightAvgCloud?.total)}</td>
                 <td className="px-3 py-2">{pct(spot.gfs.nightAvgCloud?.total)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">

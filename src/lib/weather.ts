@@ -1,4 +1,4 @@
-import type { HourlyPoint, ModelForecast, CloudLayers } from "./types";
+import type { HourlyPoint, ModelForecast, CloudLayers, ModelTiming } from "./types";
 import { memoizeAsync } from "./cache";
 import { round1 } from "./utils";
 import { voteForModel } from "./scoring";
@@ -8,15 +8,59 @@ type Data = { time: string[]; [key: string]: (number | null)[] | string[] };
 type Raw = { hourly?: Data; elevation?: number };
 const fields =
   "cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,temperature_2m,relative_humidity_2m,dew_point_2m,wind_speed_10m,precipitation_probability";
-const extended = fields + ",wind_speed_80m,visibility";
+const withUpperAir = fields + ",wind_speed_80m,wind_speed_250hPa";
+const extended = withUpperAir + ",visibility";
 const sources = {
-  ecmwf: ["ecmwf_ifs025", fields, "MELCHIOR-1", "ECMWF IFS 0.25°"],
-  icon: ["icon_seamless", extended, "BALTHASAR-2", "DWD ICON SEAMLESS"],
-  gfs: ["gfs_seamless", extended + ",wind_speed_250hPa", "CASPER-3", "NOAA GFS SEAMLESS"],
+  ecmwf: ["ecmwf_ifs025", withUpperAir, "MELCHIOR-1", "ECMWF IFS 0.25°"],
+  aifs: ["ecmwf_aifs025_single", withUpperAir, "AIFS-AI", "ECMWF AIFS 0.25° (AI)"],
+  icon: ["icon_seamless", withUpperAir, "BALTHASAR-2", "DWD ICON SEAMLESS"],
+  gfs: ["gfs_seamless", extended, "CASPER-3", "NOAA GFS SEAMLESS"],
 } as const;
 export const models = Object.keys(sources) as Model[];
-const weatherCache = memoizeAsync<Raw[] | null>(48, 15 * 60_000);
-const airCache = memoizeAsync<Raw[] | null>(16, 30 * 60_000);
+type Batch = { rows: Raw[]; fetched: number; publication: Publication | null };
+type Publication = { run: number; published: number; interval: number };
+// Seamless forecasts blend grids. These two metadata feeds describe their global components.
+const metadataIds = {
+  ecmwf: "ecmwf_ifs025",
+  aifs: "ecmwf_aifs025_single",
+  icon: "dwd_icon",
+  gfs: "ncep_gfs013",
+};
+const publications = memoizeAsync<Publication | null>(4, 5 * 60_000);
+function publication(model: Model) {
+  return publications(model, async () => {
+    const meta = await json<Record<string, number>>(
+      `https://api.open-meteo.com/data/${metadataIds[model]}/static/meta.json`,
+      2500,
+    );
+    if (!meta) return null;
+    const run = meta.last_run_initialisation_time * 1000;
+    const published = meta.last_run_availability_time * 1000;
+    const interval = meta.update_interval_seconds * 1000;
+    if (!(run > 0 && published >= run && published <= Date.now() && interval > 0)) return null;
+    return { run, published, interval };
+  });
+}
+
+function timing(batch: Batch | null, now: number): ModelTiming {
+  const meta = batch?.publication;
+  return {
+    runAt: meta ? new Date(meta.run).toISOString() : null,
+    publishedAt: meta ? new Date(meta.published).toISOString() : null,
+    fetchedAt: batch ? new Date(batch.fetched).toISOString() : null,
+    cacheAgeMinutes: batch ? Math.max(0, Math.floor((now - batch.fetched) / 60000)) : null,
+    freshness: !batch
+      ? "offline"
+      : !meta
+        ? "unknown"
+        : now - meta.published > meta.interval * 2
+          ? "stale"
+          : "fresh",
+  };
+}
+
+const weatherCache = memoizeAsync<Batch | null>(48, 15 * 60_000);
+const airCache = memoizeAsync<Batch | null>(16, 30 * 60_000);
 const elevationCache = memoizeAsync<number[] | null>(256, 30 * 86400_000);
 export async function json<T>(url: string, ms = 9500): Promise<T | null> {
   try {
@@ -26,20 +70,31 @@ export async function json<T>(url: string, ms = 9500): Promise<T | null> {
     return null;
   }
 }
-function batch(url: string, n: number, air = false) {
+function batch(url: string, n: number, model?: Model) {
+  const air = !model;
   return (air ? airCache : weatherCache)(
     url,
     async () => {
-      const raw = await json<Raw | Raw[]>(url);
+      const [payload, meta] = await Promise.all([
+        json<Raw | Raw[]>(url).then((raw) => ({ raw, fetched: Date.now() })),
+        model ? publication(model) : null,
+      ]);
+      const { raw, fetched } = payload;
       if (!raw) return null;
       const rows = Array.isArray(raw) ? raw : [raw];
       if (rows.length !== n) return null;
-      return rows;
+      return { rows, fetched, publication: meta && meta.published <= fetched ? meta : null };
     },
     (r) =>
       !!r &&
-      r.length === n &&
-      r.every((x) => x?.hourly?.time?.length && (air || x.hourly.cloud_cover?.some(Number.isFinite))),
+      r.rows.length === n &&
+      r.rows.every(
+        (x) =>
+          x?.hourly?.time?.length &&
+          (air ||
+            x.hourly.cloud_cover?.some(Number.isFinite) ||
+            x.hourly.precipitation_probability?.some(Number.isFinite)),
+      ),
   );
 }
 
@@ -47,33 +102,82 @@ function parse(h?: Data) {
   const points = new Map<number, HourlyPoint>();
   h?.time?.forEach((time, i) => {
     const t = Date.parse(time.endsWith("Z") ? time : time + "Z");
+    if (!Number.isFinite(t)) return;
     const get = (key: string) => {
       const value = h[key]?.[i];
       return typeof value === "number" && Number.isFinite(value) ? value : null;
     };
-    const total = get("cloud_cover");
-    if (!Number.isFinite(t) || total === null || total < 0 || total > 100) return;
+    const pctField = (key: string) => {
+      const v = get(key);
+      return v !== null && v >= 0 && v <= 100 ? v : null;
+    };
+    const cloudTotal = pctField("cloud_cover");
+    const cloudLow = pctField("cloud_cover_low");
+    const cloudMid = pctField("cloud_cover_mid");
+    const cloudHigh = pctField("cloud_cover_high");
+    const temp = get("temperature_2m");
+    const humidity = pctField("relative_humidity_2m");
+    const dewPoint = get("dew_point_2m");
+    const windSpeed10m = get("wind_speed_10m");
+    const windSpeed80m = get("wind_speed_80m");
+    const jetStreamKmh = get("wind_speed_250hPa");
     const visibility = get("visibility");
+    const visibilityKm = visibility === null || visibility < 0 ? null : round1(visibility / 1000);
+    const precipProb = pctField("precipitation_probability");
+
+    if (
+      cloudTotal === null &&
+      cloudLow === null &&
+      cloudMid === null &&
+      cloudHigh === null &&
+      temp === null &&
+      humidity === null &&
+      dewPoint === null &&
+      windSpeed10m === null &&
+      windSpeed80m === null &&
+      jetStreamKmh === null &&
+      visibilityKm === null &&
+      precipProb === null
+    ) {
+      return;
+    }
+
     points.set(t, {
       time: new Date(t).toISOString(),
-      cloudTotal: total,
-      cloudLow: get("cloud_cover_low"),
-      cloudMid: get("cloud_cover_mid"),
-      cloudHigh: get("cloud_cover_high"),
-      temp: get("temperature_2m"),
-      humidity: get("relative_humidity_2m"),
-      dewPoint: get("dew_point_2m"),
-      windSpeed10m: get("wind_speed_10m"),
-      windSpeed80m: get("wind_speed_80m"),
-      jetStreamKmh: get("wind_speed_250hPa"),
-      visibilityKm: visibility === null ? null : round1(visibility / 1000),
-      precipProb: get("precipitation_probability"),
+      cloudTotal,
+      cloudLow,
+      cloudMid,
+      cloudHigh,
+      temp,
+      humidity,
+      dewPoint,
+      windSpeed10m,
+      windSpeed80m,
+      jetStreamKmh,
+      visibilityKm,
+      precipProb,
       aod: null,
       pm25: null,
     });
   });
   return points;
 }
+export function elevationsFor(coords: { lat: number; lon: number }[]) {
+  if (!coords.length) return Promise.resolve(null);
+  const location =
+    "latitude=" +
+    coords.map((p) => p.lat.toFixed(4)).join(",") +
+    "&longitude=" +
+    coords.map((p) => p.lon.toFixed(4)).join(",");
+  return elevationCache(location, async () => {
+    const data = await json<{ elevation: number[] }>(
+      "https://api.open-meteo.com/v1/elevation?" + location,
+      3200,
+    );
+    return data?.elevation?.length === coords.length ? data.elevation : null;
+  });
+}
+
 export async function weatherFor(coords: { lat: number; lon: number }[], now: Date) {
   const location =
     "latitude=" +
@@ -94,6 +198,7 @@ export async function weatherFor(coords: { lat: number; lon: number }[], now: Da
             "&models=" +
             sources[m][0],
           coords.length,
+          m,
         ),
       ),
     ),
@@ -102,26 +207,25 @@ export async function weatherFor(coords: { lat: number; lon: number }[], now: Da
         range +
         "&hourly=aerosol_optical_depth,pm2_5",
       coords.length,
-      true,
     ),
-    elevationCache(
-      location,
-      async () =>
-        (await json<{ elevation: number[] }>("https://api.open-meteo.com/v1/elevation?" + location))
-          ?.elevation ?? null,
-    ),
+    elevationsFor(coords),
   ]);
   return coords.map((_, i) => {
-    const aq = air?.[i]?.hourly;
+    const aq = air?.rows[i]?.hourly;
     const times = new Map(aq?.time?.map((s, j) => [Date.parse(s.endsWith("Z") ? s : s + "Z"), j]));
-    const series = forecasts.map((f) => parse(f?.[i]?.hourly));
+    const series = forecasts.map((f) => parse(f?.rows[i]?.hourly));
     const merged = new Map<number, HourlyPoint>();
     for (const t of new Set(series.flatMap((s) => [...s.keys()]))) {
-      const points = [series[1].get(t), series[2].get(t), series[0].get(t)].filter(
+      // Priority for merged atmospheric point: ICON -> ECMWF -> AIFS -> GFS (GFS fills visibility).
+      const points = [series[2].get(t), series[0].get(t), series[1].get(t), series[3].get(t)].filter(
         (p): p is HourlyPoint => !!p,
       );
       const point = { ...points[0] };
       for (const key of [
+        "cloudTotal",
+        "cloudLow",
+        "cloudMid",
+        "cloudHigh",
         "visibilityKm",
         "windSpeed10m",
         "windSpeed80m",
@@ -145,38 +249,51 @@ export async function weatherFor(coords: { lat: number; lon: number }[], now: Da
     }
     return {
       series,
+      timings: forecasts.map((batch) => timing(batch, Date.now())),
       merged,
-      elevation: heights?.[i] ?? forecasts.find((f) => f?.[i]?.elevation != null)?.[i]?.elevation ?? null,
+      elevation:
+        heights?.[i] ?? forecasts.find((f) => f?.rows[i]?.elevation != null)?.rows[i]?.elevation ?? null,
     };
   });
 }
 export type Weather = Awaited<ReturnType<typeof weatherFor>>[number];
 export const HOUR = 3600000;
-export function nightModels(weather: Weather, start: number, end: number): ModelForecast[] {
+export function nightModels(weather: Weather, start: number, end: number, sunset?: string | null, sunrise?: string | null): ModelForecast[] {
   return models.map((model, i) => {
     const [, , magiNode, label] = sources[model];
-    const chartStart = Math.floor(start / HOUR) * HOUR - 4 * HOUR;
+    const chartStart = Math.min(Math.floor(start / HOUR) * HOUR - 4 * HOUR, sunset ? Date.parse(sunset) : start);
+    const chartEnd = Math.max(end, chartStart + 24 * HOUR, sunrise ? Date.parse(sunrise) + HOUR : end);
     const hourly = [...weather.series[i]]
-      .filter(([t]) => t >= chartStart && t < Math.max(end, chartStart + 24 * HOUR))
+      .filter(([t]) => t >= chartStart && t < chartEnd)
       .map(([, p]) => p);
     const active = hourly.filter(
       (p) => Date.parse(p.time) < end && Date.parse(p.time) + HOUR > start && end > start,
     );
+    const activeCloud = active.filter((p) => p.cloudTotal !== null);
     const duration = (p: HourlyPoint) =>
       Math.min(end, Date.parse(p.time) + HOUR) - Math.max(start, Date.parse(p.time));
-    const span = active.reduce((s, p) => s + duration(p), 0);
+    const span = activeCloud.reduce((s, p) => s + duration(p), 0);
     const mean = (key: "cloudTotal" | "cloudLow" | "cloudMid" | "cloudHigh") =>
-      round1(active.reduce((s, p) => s + (p[key] ?? p.cloudTotal) * duration(p), 0) / span);
+      round1(activeCloud.reduce((s, p) => s + (p[key] ?? p.cloudTotal!) * duration(p), 0) / span);
     const cloud: CloudLayers | null = span
       ? { total: mean("cloudTotal"), low: mean("cloudLow"), mid: mean("cloudMid"), high: mean("cloudHigh") }
       : null;
     const available = !!cloud && span >= (end - start) * 0.6;
-    const { vote, reason } =
-      cloud && available
-        ? voteForModel(cloud, Math.max(...active.map((p) => p.precipProb ?? 25)))
+    const knownPrecip = active.flatMap((p) => (p.precipProb === null ? [] : [p.precipProb]));
+    const missingRain =
+      active.reduce((ms, p) => ms + (p.precipProb === null ? 0 : duration(p)), 0) < end - start;
+    const maxPrecip = knownPrecip.length ? Math.max(...knownPrecip) : 25;
+    const nativeVote = cloud && available ? voteForModel(cloud, maxPrecip) : null;
+    const { vote, reason } = nativeVote
+      ? missingRain && nativeVote.vote === "APPROVED"
+        ? { vote: "CAUTION" as const, reason: "部分时段降水概率缺报" }
+        : nativeVote
+      : knownPrecip.length && maxPrecip >= 40
+        ? { vote: "ABORT" as const, reason: `降水风险 ${Math.round(maxPrecip)}% · 云量缺报` }
         : { vote: "CAUTION" as const, reason: "当晚覆盖不足" };
     return {
       model,
+      timing: weather.timings[i],
       magiNode,
       label,
       available,

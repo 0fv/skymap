@@ -31,9 +31,10 @@ import type { EvaTheme } from "@/components/evangelion/theme";
 import { MoonPhaseVisual } from "@/components/MoonPhaseVisual";
 import { TacticalMap } from "@/components/TacticalMap";
 import type { CandidateSpot, MagiVote } from "@/lib/types";
+import { recommendedModeForTarget } from "@/lib/targets";
 
 import { useScan } from "@/hooks/useScan";
-import { NightPlan, localTime, pct, lightLabel } from "./NightPlan";
+import { NightPlan, localTime, num, pct, lightLabel } from "./NightPlan";
 
 const PRESET_CITIES = [
   { name: "北京", lat: 39.9042, lon: 116.4074 },
@@ -97,6 +98,7 @@ export function AstroDashboard() {
     radiusKm,
     mode,
     targetMode,
+    targetCode,
     savedSpots,
     searchQuery,
     setSearchQuery,
@@ -104,6 +106,8 @@ export function AstroDashboard() {
     searching,
     data,
     selectedSpotId,
+    locked,
+    unlock,
     setSelectedSpotId,
     probedSpot,
     probingCoord,
@@ -119,6 +123,7 @@ export function AstroDashboard() {
     setRadiusKm,
     setMode,
     setTargetMode,
+    setTargetCode,
     setDayOffset,
   } = useScan();
   const [copiedBrief, setCopiedBrief] = useState(false);
@@ -138,11 +143,13 @@ export function AstroDashboard() {
     const text = [
       `【TERRA MAGI 观星简报】${nightMeta.dateLabel} · ${modeLabel} · ${spot.zone}`,
       `观测点 ${spot.name} · ${spot.status === "unavailable" ? "暂无评分" : spot.scores.total + "/100"} · ${spot.observationTag}`,
-      `晴窗 ${clearTxt} · 云量 ${pct(spot.consensusCloud?.total)} · 可用模型 ${spot.modelCount}/3`,
+      `${spot.recommendedStart ? "窗口" : "整晚"}可信度 ${spot.forecastConfidence ?? "—"}/100 · 整晚评分 ${spot.nightScore ?? "—"}`,
+      `晴窗 ${clearTxt} · 云量 ${pct(spot.consensusCloud?.total)} · 可用模型 ${spot.modelCount}/4`,
       `${lightLabel(spot)} · 月照 ${spot.moon.illuminationPct}%`,
       spot.recommendedStart
         ? `建议观测 ${time(spot.recommendedStart)}–${time(spot.recommendedEnd)} · 预计出发 ${localTime(spot.zone, spot.leaveAt, true)}`
         : "暂不建议出行",
+      spot.horizonDeg ? "观测时段已计入地形遮挡估算" : "地形未核验，请确认目标方向视野",
       `海拔 ${spot.elevationM ?? "—"}m · 高空急流 ${spot.atmosphere.jetStreamKmh ?? "—"}km/h · Kp ${data.spaceWeather.available ? data.spaceWeather.kp : "—"}`,
       `高德地图 https://uri.amap.com/marker?position=${spot.lon},${spot.lat}&name=${encodeURIComponent(spot.name)}`,
     ].join("\n");
@@ -172,7 +179,7 @@ export function AstroDashboard() {
       <EvaShell theme={theme} postProcessing={halation} className="min-h-screen">
         {/* STICKY NERV COMMAND TOPBAR */}
         <header
-          className="relative md:sticky top-0 z-[1000] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+          className="relative md:sticky top-0 z-[1000] px-4 py-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
           style={{
             background: "var(--eu-bg)",
             borderBottom: "2px solid var(--eu-accent)",
@@ -227,14 +234,8 @@ export function AstroDashboard() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 aria-label="搜索观测地"
-                placeholder="搜索任意城市 / 观测地 (如: 丽江, 稻城, 敦煌...)"
-                className="w-full pl-8 pr-3 py-1.5 text-xs outline-none"
-                style={{
-                  background: "var(--eu-surface)",
-                  border: "1px solid var(--eu-border)",
-                  color: "var(--eu-ink)",
-                  fontFamily: "var(--eva-mono), monospace",
-                }}
+                placeholder="搜索城市 / 观测地 (如: 丽江, 稻城...)"
+                className="eva-input"
               />
               {(searchResults.length > 0 || searching) && (
                 <div
@@ -264,12 +265,7 @@ export function AstroDashboard() {
                           lon: item.lon,
                         })
                       }
-                      className="w-full text-left px-3 py-2 text-xs flex items-center justify-between hover:bg-[rgba(240,135,36,0.18)] cursor-pointer"
-                      style={{
-                        borderBottom: "1px solid var(--eu-border-soft)",
-                        color: "var(--eu-ink)",
-                        fontFamily: "var(--eva-mono), monospace",
-                      }}
+                      className="eva-opt"
                     >
                       <span>{item.displayName}</span>
                       <span style={{ color: "var(--eu-accent)" }}>
@@ -284,13 +280,8 @@ export function AstroDashboard() {
               type="button"
               onClick={handleLocateMe}
               title="使用当前 GPS 定位"
-              className="px-2.5 py-1.5 text-xs flex items-center gap-1 cursor-pointer uppercase tracking-wider"
-              style={{
-                background: "var(--eu-surface-2)",
-                border: "1px solid var(--eu-border)",
-                color: "var(--eu-accent)",
-                fontFamily: "var(--eva-mono), monospace",
-              }}
+              className="eva-btn"
+              style={{ color: "var(--eu-accent)" }}
             >
               <Crosshair className="w-3.5 h-3.5" />
               <span className="hidden md:inline">定位</span>
@@ -298,49 +289,40 @@ export function AstroDashboard() {
           </div>
 
           {/* Theme Switcher (Original / Modern / Mono) & Halation */}
-          <div
-            className="flex items-center gap-1 text-[11px]"
-            style={{ fontFamily: "var(--eva-mono), monospace" }}
-          >
-            {(["original", "modern", "mono"] as EvaTheme[]).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTheme(t)}
-                className="px-2 py-1 uppercase cursor-pointer"
-                style={{
-                  background: theme === t ? "var(--eu-accent)" : "var(--eu-surface)",
-                  color: theme === t ? "var(--eu-accent-ink)" : "var(--eu-muted)",
-                  border: "1px solid var(--eu-border)",
-                }}
-              >
-                {t === "original" ? "NERV" : t}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="eva-seg" role="group" aria-label="界面主题">
+              {(["original", "modern", "mono"] as EvaTheme[]).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setTheme(t)}
+                  className="eva-seg-btn"
+                  data-active={theme === t}
+                >
+                  {t === "original" ? "NERV" : t}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() => setRedVision((r) => !r)}
               title="野外暗夜红光护眼模式（保护暗适应）"
-              className="px-2 py-1 uppercase cursor-pointer ml-1 flex items-center gap-1"
-              style={{
-                background: redVision ? "#e02018" : "var(--eu-surface)",
-                color: redVision ? "#060405" : "var(--eu-alert)",
-                border: "1px solid var(--eu-alert)",
-                fontWeight: redVision ? 700 : 500,
-              }}
+              aria-pressed={redVision}
+              className="eva-btn"
+              data-active={redVision}
+              data-tone="alert"
             >
-              <Eye className="w-3 h-3" />
+              <Eye className="w-3.5 h-3.5" />
               红光护眼
             </button>
             <button
               type="button"
               onClick={() => setHalation((h) => !h)}
-              className="px-2 py-1 uppercase cursor-pointer ml-1"
-              style={{
-                background: halation ? "rgba(94,227,155,0.16)" : "var(--eu-surface)",
-                color: halation ? "var(--eu-mint)" : "var(--eu-muted)",
-                border: "1px solid var(--eu-border-soft)",
-              }}
+              title="辉光后期开关"
+              aria-pressed={halation}
+              className="eva-btn"
+              data-active={halation}
+              data-tone="mint"
             >
               FX:{halation ? "ON" : "OFF"}
             </button>
@@ -348,41 +330,27 @@ export function AstroDashboard() {
         </header>
 
         {/* CONTROL & PRESET STRIP */}
-        <div
-          className="px-4 py-2 flex flex-wrap items-center justify-between gap-3 text-xs"
-          style={{
-            background: "var(--eu-surface)",
-            borderBottom: "1px solid var(--eu-border-soft)",
-            fontFamily: "var(--eva-mono), monospace",
-          }}
-        >
+        <div className="eva-toolbar">
           {/* Preset Cities */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span style={{ color: "var(--eu-muted)" }}>快速观测点:</span>
-            {PRESET_CITIES.map((c) => {
-              const active = origin.name === c.name;
-              return (
-                <button
-                  key={c.name}
-                  type="button"
-                  onClick={() => handleSelectCity(c)}
-                  className="px-2 py-0.5 cursor-pointer transition-colors"
-                  style={{
-                    background: active ? "var(--eu-accent)" : "transparent",
-                    color: active ? "var(--eu-accent-ink)" : "var(--eu-ink)",
-                    border: `1px solid ${active ? "var(--eu-accent)" : "var(--eu-border-soft)"}`,
-                  }}
-                >
-                  {c.name}
-                </button>
-              );
-            })}
+          <div className="eva-seg" role="group" aria-label="快速观测点">
+            <span className="eva-seg-label">快速观测点</span>
+            {PRESET_CITIES.map((c) => (
+              <button
+                key={c.name}
+                type="button"
+                onClick={() => handleSelectCity(c)}
+                className="eva-seg-btn"
+                data-active={origin.name === c.name}
+              >
+                {c.name}
+              </button>
+            ))}
           </div>
 
           {/* Radius + Optimization Mode + Rescan */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1">
-              <span style={{ color: "var(--eu-muted)" }}>半径:</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="eva-seg" role="group" aria-label="扫描半径">
+              <span className="eva-seg-label">半径</span>
               {[60, 120, 180, 240].map((r) => (
                 <button
                   key={r}
@@ -391,20 +359,16 @@ export function AstroDashboard() {
                     setRadiusKm(r);
                     runScan();
                   }}
-                  className="px-1.5 py-0.5 cursor-pointer"
-                  style={{
-                    background: radiusKm === r ? "var(--eu-accent)" : "transparent",
-                    color: radiusKm === r ? "var(--eu-accent-ink)" : "var(--eu-muted)",
-                    border: "1px solid var(--eu-border-soft)",
-                  }}
+                  className="eva-seg-btn"
+                  data-active={radiusKm === r}
                 >
                   {r}km
                 </button>
               ))}
             </div>
 
-            <div className="flex items-center gap-1">
-              <span style={{ color: "var(--eu-muted)" }}>目标:</span>
+            <div className="eva-seg" role="group" aria-label="观测目标">
+              <span className="eva-seg-label">目标</span>
               {(
                 [
                   { id: "deepsky", label: "深空长焦" },
@@ -418,23 +382,20 @@ export function AstroDashboard() {
                   type="button"
                   onClick={() => {
                     setTargetMode(tm.id);
+                    setTargetCode(null);
                     runScan();
                   }}
-                  className="px-2 py-0.5 cursor-pointer"
-                  style={{
-                    background: targetMode === tm.id ? "var(--eu-mint)" : "transparent",
-                    color: targetMode === tm.id ? "#060405" : "var(--eu-ink)",
-                    border: `1px solid ${targetMode === tm.id ? "var(--eu-mint)" : "var(--eu-border-soft)"}`,
-                    fontWeight: targetMode === tm.id ? 700 : 400,
-                  }}
+                  className="eva-seg-btn"
+                  data-active={targetMode === tm.id}
+                  data-tone="mint"
                 >
                   {tm.label}
                 </button>
               ))}
             </div>
 
-            <div className="flex items-center gap-1">
-              <span style={{ color: "var(--eu-muted)" }}>策略:</span>
+            <div className="eva-seg" role="group" aria-label="排序策略">
+              <span className="eva-seg-label">策略</span>
               {(
                 [
                   { id: "balanced", label: "综合平衡" },
@@ -449,12 +410,8 @@ export function AstroDashboard() {
                     setMode(m.id);
                     runScan();
                   }}
-                  className="px-2 py-0.5 cursor-pointer"
-                  style={{
-                    background: mode === m.id ? "var(--eu-accent)" : "transparent",
-                    color: mode === m.id ? "var(--eu-accent-ink)" : "var(--eu-muted)",
-                    border: "1px solid var(--eu-border-soft)",
-                  }}
+                  className="eva-seg-btn"
+                  data-active={mode === m.id}
                 >
                   {m.label}
                 </button>
@@ -465,14 +422,9 @@ export function AstroDashboard() {
               type="button"
               disabled={loading}
               onClick={() => runScan()}
-              className="px-2.5 py-0.5 flex items-center gap-1 cursor-pointer uppercase"
-              style={{
-                background: "var(--eu-surface-2)",
-                border: "1px solid var(--eu-accent)",
-                color: "var(--eu-accent)",
-              }}
+              className="eva-btn eva-btn-solid"
             >
-              <RefreshCw className={`w-3 h-3 ${loading ? "animate-spin" : ""}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
               重新扫描
             </button>
           </div>
@@ -485,7 +437,7 @@ export function AstroDashboard() {
               indeterminate
               tone="amber"
               size="md"
-              label={`MAGI 并发采集遥测中 // ECMWF IFS + DWD ICON + NOAA GFS + NASA VIIRS + 地形海拔 (${origin.name} ${radiusKm}km 周边机位)...`}
+              label={`MAGI 并发采集遥测中 // ECMWF IFS / AIFS + DWD ICON + NOAA GFS + NASA VIIRS + 地形海拔 (${origin.name} ${radiusKm}km 周边机位)...`}
             />
           </div>
         )}
@@ -495,13 +447,14 @@ export function AstroDashboard() {
           <div
             className="mx-4 mt-3 px-4 py-2.5 text-xs flex items-center justify-between"
             style={{
-              background: "rgba(227, 28, 24, 0.16)",
+              background: "color-mix(in srgb, var(--eu-alert) 16%, transparent)",
               border: "1.5px solid var(--eu-alert)",
               color: "var(--eu-ink)",
               fontFamily: "var(--eva-mono), monospace",
             }}
           >
             <span>[ALERT] {error}</span>
+            {locked && !data && <button className="eva-btn" onClick={unlock}>解除锁定</button>}
             <button
               type="button"
               onClick={() => runScan()}
@@ -516,7 +469,7 @@ export function AstroDashboard() {
         {/* MAIN TACTICAL DASHBOARD */}
         {data && bestSpot && selectedSpot && (
           <main
-            className="p-2 sm:p-4 w-full max-w-[1680px] mx-auto space-y-4"
+            className="px-3 py-3 sm:px-5 sm:py-4 w-full max-w-[1680px] mx-auto space-y-4"
             aria-busy={loading}
             inert={loading}
           >
@@ -529,67 +482,36 @@ export function AstroDashboard() {
               }}
             />
             {/* SECTION 1: OPTIMAL RECOMMENDATION & MAGI 3-NODE CONSENSUS */}
-            <section
-              style={{
-                background: "var(--eu-surface)",
-                border: "1.5px solid var(--eu-border)",
-                boxShadow: "var(--eu-glow)",
-              }}
-            >
+<section className="eva-hero">
               <div
                 className={bestSpot.magiConsensus === "ABORT" ? "eva-hazard-bar-alert" : "eva-hazard-bar"}
               />
-              <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+              <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-center">
                 {/* Optimal Spot Verdict */}
-                <div className="lg:col-span-7 space-y-2">
+                <div
+                  className="lg:col-span-7 space-y-3 min-w-0"
+                  style={{ fontFamily: "var(--eva-mono), monospace" }}
+                >
                   <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className="px-2 py-0.5 text-[11px] font-bold uppercase tracking-widest"
-                      style={{
-                        background:
-                          bestSpot.magiConsensus === "APPROVED"
-                            ? "var(--eu-mint)"
-                            : bestSpot.magiConsensus === "CAUTION"
-                              ? "var(--eu-accent)"
-                              : "var(--eu-alert)",
-                        color: "#060405",
-                        fontFamily: "var(--eva-mono), monospace",
-                      }}
+                      className="eva-chip eva-chip-solid"
+                      data-tone={
+                        bestSpot.magiConsensus === "APPROVED"
+                          ? "mint"
+                          : bestSpot.magiConsensus === "CAUTION"
+                            ? "accent"
+                            : "alert"
+                      }
                     >
                       {data.bestSpotId ? "★ 推荐观星机位" : "暂无出行推荐 · 参考点"} // {bestSpot.id}
                     </span>
-                    <span
-                      className="px-2 py-0.5 text-[11px]"
-                      style={{
-                        border: "1px solid var(--eu-mint)",
-                        color: "var(--eu-mint)",
-                        fontFamily: "var(--eva-mono), monospace",
-                      }}
-                    >
-                      {bestSpot.category}
-                    </span>
-                    <span
-                      className="px-2 py-0.5 text-[11px]"
-                      style={{
-                        border: "1px solid var(--eu-border)",
-                        color: "var(--eu-accent)",
-                        fontFamily: "var(--eva-mono), monospace",
-                      }}
-                    >
+                    <span className="eva-chip">
                       {bestSpot.status === "unavailable"
                         ? "暂无评分"
-                        : bestSpot.grade + " · " + bestSpot.scores.total + "/100"}{" "}
-                      · {bestSpot.observationTag}
+                        : bestSpot.grade + " · " + bestSpot.scores.total + "/100"}
                     </span>
-                    <span
-                      className="text-[11px]"
-                      style={{
-                        color: "var(--eu-muted)",
-                        fontFamily: "var(--eva-mono), monospace",
-                      }}
-                    >
-                      可用模型 {bestSpot.modelCount}/3
-                    </span>
+                    <span className="eva-chip eva-chip-mint">{bestSpot.observationTag}</span>
+                    <span className="eva-chip">{bestSpot.category}</span>
                   </div>
 
                   <div className="flex flex-wrap items-baseline gap-3">
@@ -615,39 +537,39 @@ export function AstroDashboard() {
                     </span>
                   </div>
 
-                  <p
-                    className="text-xs m-0"
-                    style={{
-                      color: "var(--eu-ink)",
-                      fontFamily: "var(--eva-mono), monospace",
-                    }}
-                  >
-                    实景说明: {bestSpot.accessNote}
-                  </p>
-                  <p
-                    className="text-xs m-0"
-                    style={{
-                      color: "var(--eu-muted)",
-                      fontFamily: "var(--eva-mono), monospace",
-                    }}
-                  >
-                    {bestSpot.summary} · 坐标 {bestSpot.lat.toFixed(4)}°, {bestSpot.lon.toFixed(4)}° · 海拔{" "}
-                    {bestSpot.elevationM ?? "—"}m · {lightLabel(bestSpot)}
-                  </p>
+                  <div className="eva-note">
+                    <p className="m-0">实景说明: {bestSpot.accessNote}</p>
+                    <p className="m-0" style={{ color: "var(--eu-muted)" }}>
+                      {bestSpot.summary} · 预报可信度 {bestSpot.forecastConfidence ?? "—"}/100
+                      {!bestSpot.horizonDeg && <span style={{ color: "var(--eu-accent)" }}> · 地形未核验</span>}
+                    </p>
+                  </div>
+                  <dl className="eva-meta">
+                    <div>
+                      <dt>坐标</dt>
+                      <dd>
+                        {bestSpot.lat.toFixed(4)}°, {bestSpot.lon.toFixed(4)}°
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>海拔</dt>
+                      <dd>{bestSpot.elevationM ?? "—"}m</dd>
+                    </div>
+                    <div>
+                      <dt>光害</dt>
+                      <dd>{lightLabel(bestSpot)}</dd>
+                    </div>
+                    <div>
+                      <dt>可用模型</dt>
+                      <dd>{bestSpot.modelCount}/4</dd>
+                    </div>
+                  </dl>
 
-                  <div
-                    className="flex flex-wrap items-center gap-2 pt-1 text-xs"
-                    style={{ fontFamily: "var(--eva-mono), monospace" }}
-                  >
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
                       type="button"
                       onClick={() => setSelectedSpotId(bestSpot.id)}
-                      className="px-3 py-1 cursor-pointer flex items-center gap-1.5"
-                      style={{
-                        background: "var(--eu-accent)",
-                        color: "var(--eu-accent-ink)",
-                        fontWeight: 700,
-                      }}
+                      className="eva-btn eva-btn-solid"
                     >
                       <Radar className="w-3.5 h-3.5" />
                       锁定该点详细遥测
@@ -655,25 +577,17 @@ export function AstroDashboard() {
                     <button
                       type="button"
                       onClick={() => toggleSaveSpot(bestSpot)}
-                      className="px-2.5 py-1 flex items-center gap-1 cursor-pointer"
-                      style={{
-                        border: `1px solid ${isSpotSaved(bestSpot) ? "var(--eu-mint)" : "var(--eu-border)"}`,
-                        color: isSpotSaved(bestSpot) ? "var(--eu-mint)" : "var(--eu-ink)",
-                      }}
+                      className={isSpotSaved(bestSpot) ? "eva-btn eva-btn-mint" : "eva-btn"}
                     >
-                      <Bookmark className="w-3 h-3" />
+                      <Bookmark className="w-3.5 h-3.5" />
                       {isSpotSaved(bestSpot) ? "已收藏机位" : "收藏机位"}
                     </button>
                     <button
                       type="button"
                       onClick={handleCopyBriefing}
-                      className="px-2.5 py-1 flex items-center gap-1 cursor-pointer"
-                      style={{
-                        border: "1px solid var(--eu-border)",
-                        color: copiedBrief ? "var(--eu-mint)" : "var(--eu-ink)",
-                      }}
+                      className={copiedBrief ? "eva-btn eva-btn-mint" : "eva-btn"}
                     >
-                      {copiedBrief ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {copiedBrief ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                       {copiedBrief ? "已复制战报" : "复制选中点简报"}
                     </button>
                     <a
@@ -682,45 +596,31 @@ export function AstroDashboard() {
                       )}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="px-2.5 py-1 flex items-center gap-1"
-                      style={{
-                        border: "1px solid var(--eu-border)",
-                        color: "var(--eu-ink)",
-                      }}
+                      className="eva-btn"
                     >
-                      高德导航 <ExternalLink className="w-3 h-3" />
+                      高德导航 <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                     <a
                       href={`https://www.google.com/maps/search/?api=1&query=${bestSpot.lat},${bestSpot.lon}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="px-2.5 py-1 flex items-center gap-1"
-                      style={{
-                        border: "1px solid var(--eu-border)",
-                        color: "var(--eu-ink)",
-                      }}
+                      className="eva-btn"
                     >
-                      Google Maps <ExternalLink className="w-3 h-3" />
+                      Google Maps <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   </div>
                 </div>
 
-                {/* MAGI 3-Node Consensus Chambers (ECMWF / ICON / GFS) */}
-                <div className="lg:col-span-5">
-                  <div
-                    className="text-[10px] uppercase tracking-widest mb-1.5 flex items-center justify-between"
-                    style={{
-                      color: "var(--eu-muted)",
-                      fontFamily: "var(--eva-mono), monospace",
-                    }}
-                  >
-                    <span>MAGI 三核气象模型决议 // {selectedSpot.id}</span>
-                    <span style={{ color: voteColor(selectedSpot.magiConsensus) }}>
+                {/* MAGI 4-Node Consensus Chambers (ECMWF / AIFS AI / ICON / GFS) */}
+                <div className="lg:col-span-5 min-w-0">
+                  <div className="eva-caption">
+                    <span className="eva-card-title">MAGI 四模型决议 (含 AI) // {selectedSpot.id}</span>
+                    <span className="font-bold" style={{ color: voteColor(selectedSpot.magiConsensus) }}>
                       FINAL: {voteLabelCn(selectedSpot.magiConsensus)}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[selectedSpot.ecmwf, selectedSpot.icon, selectedSpot.gfs].map((m) => (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {[selectedSpot.ecmwf, selectedSpot.aifs, selectedSpot.icon, selectedSpot.gfs].map((m) => (
                       <div
                         key={m.model}
                         className="eva-magi-chamber"
@@ -731,7 +631,7 @@ export function AstroDashboard() {
                           {m.magiNode}
                         </div>
                         <div className="text-xs font-bold truncate" style={{ color: "var(--eu-ink)" }}>
-                          {m.model.toUpperCase()}
+                          {m.model === "aifs" ? "AIFS AI" : m.model.toUpperCase()}
                         </div>
                         <div
                           className="text-lg font-bold leading-tight my-0.5"
@@ -749,6 +649,12 @@ export function AstroDashboard() {
               </div>
             </section>
 
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
+              <span>{locked ? "已锁定" : "跟随区域推荐"} · {selectedSpot.name} · {selectedSpot.lat.toFixed(4)}°, {selectedSpot.lon.toFixed(4)}°</span>
+              <button className="eva-btn" onClick={locked ? unlock : () => setSelectedSpotId(selectedSpot.id)}>
+                {locked ? "解除锁定，跟随推荐" : "锁定当前机位"}
+              </button>
+            </div>
             <NightPlan
               key={selectedSpot.lat + "," + selectedSpot.lon + selectedSpot.lightPollution.source}
               spot={selectedSpot}
@@ -821,26 +727,13 @@ export function AstroDashboard() {
             {/* SECTION 3: TACTICAL MAP (7 COLS) + SELECTED SITE TELEMETRY & MOON (5 COLS) */}
             <section className="grid grid-cols-1 xl:grid-cols-12 gap-4">
               {/* Interactive Tactical Map */}
-              <div
-                className="xl:col-span-7 flex flex-col"
-                style={{
-                  background: "var(--eu-surface)",
-                  border: "1.5px solid var(--eu-border)",
-                }}
-              >
-                <div
-                  className="px-3 py-2 flex items-center justify-between text-xs"
-                  style={{
-                    borderBottom: "1px solid var(--eu-border)",
-                    background: "var(--eu-surface-2)",
-                    fontFamily: "var(--eva-mono), monospace",
-                  }}
-                >
-                  <span className="flex items-center gap-2 font-bold" style={{ color: "var(--eu-accent)" }}>
+              <div className="eva-card xl:col-span-7 flex flex-col">
+                <div className="eva-card-head">
+                  <span className="eva-card-title">
                     <Layers className="w-3.5 h-3.5" />
                     TACTICAL SKY MAP // 地形 · VIIRS 光污染 · 红外卫星云图
                   </span>
-                  <span style={{ color: "var(--eu-muted)" }}>IR SAT: {data.satellite.irSourceName}</span>
+                  <span className="eva-card-note">IR SAT: {data.satellite.irSourceName}</span>
                 </div>
                 <div className="flex-1 min-h-[470px]">
                   <TacticalMap
@@ -857,40 +750,29 @@ export function AstroDashboard() {
               {/* Right Column: 6-Axis Score Breakdown + Atmospheric Meters + Moon Ephemeris */}
               <div className="xl:col-span-5 flex flex-col gap-4">
                 {/* 6-Axis Breakdown + Meters */}
-                <div
-                  className="p-3.5 space-y-3"
-                  style={{
-                    background: "var(--eu-surface)",
-                    border: "1.5px solid var(--eu-border)",
-                  }}
-                >
-                  <div
-                    className="flex flex-wrap items-center justify-between gap-2 pb-2 text-xs"
-                    style={{
-                      borderBottom: "1px solid var(--eu-border-soft)",
-                      fontFamily: "var(--eva-mono), monospace",
-                    }}
-                  >
+                <div className="eva-card">
+                  <div className="eva-card-head">
                     <span
-                      className="font-bold flex items-center gap-1.5"
-                      style={{ color: selectedSpot.id === "PROBE" ? "var(--eu-blue)" : "var(--eu-accent)" }}
+                      className="eva-card-title"
+                      style={{ color: selectedSpot.id === "PROBE" ? "var(--eu-blue)" : undefined }}
                     >
                       <Compass className="w-3.5 h-3.5" />
                       {probingCoord
                         ? `正在探测 (${probingCoord.lat.toFixed(3)}°, ${probingCoord.lon.toFixed(3)}°)...`
                         : `${selectedSpot.id === "PROBE" ? "⊕ 地图点选实况" : `当前锁定: ${selectedSpot.id}`} · ${selectedSpot.name}`}
                     </span>
-                    <span style={{ color: "var(--eu-muted)" }}>
+                    <span className="eva-card-note">
                       <Mountain className="w-3 h-3 inline mr-1" />
                       {selectedSpot.elevationM ?? "—"}m · {selectedSpot.distanceKm}km
                     </span>
                   </div>
+                  <div className="p-3.5 space-y-3">
 
                   {selectedSpot.id === "PROBE" && (
                     <div
                       className="px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
                       style={{
-                        background: "rgba(76, 150, 255, 0.12)",
+                        background: "color-mix(in srgb, var(--eu-blue) 12%, transparent)",
                         border: "1px solid var(--eu-blue)",
                         fontFamily: "var(--eva-mono), monospace",
                       }}
@@ -902,11 +784,7 @@ export function AstroDashboard() {
                         <button
                           type="button"
                           onClick={() => toggleSaveSpot(selectedSpot)}
-                          className="px-2 py-0.5 cursor-pointer"
-                          style={{
-                            border: `1px solid ${isSpotSaved(selectedSpot) ? "var(--eu-mint)" : "var(--eu-border)"}`,
-                            color: isSpotSaved(selectedSpot) ? "var(--eu-mint)" : "var(--eu-ink)",
-                          }}
+                          className={isSpotSaved(selectedSpot) ? "eva-btn eva-btn-mint" : "eva-btn"}
                         >
                           {isSpotSaved(selectedSpot) ? "★ 已收藏" : "☆ 收藏此点"}
                         </button>
@@ -917,14 +795,11 @@ export function AstroDashboard() {
                               name: selectedSpot.name,
                               lat: selectedSpot.lat,
                               lon: selectedSpot.lon,
+                              isWater: Boolean(selectedSpot.isWater || selectedSpot.category === "海域点选"),
                             };
                             handleSelectCity(next);
                           }}
-                          className="px-2 py-0.5 cursor-pointer font-bold"
-                          style={{
-                            background: "var(--eu-blue)",
-                            color: "#060405",
-                          }}
+                          className="eva-btn eva-btn-blue"
                         >
                           以此为中心扫描周边
                         </button>
@@ -992,27 +867,21 @@ export function AstroDashboard() {
                         className="grid grid-cols-3 gap-2 pt-1 text-[11px]"
                         style={{ fontFamily: "var(--eva-mono), monospace" }}
                       >
-                        <div
-                          className="p-2"
-                          style={{
-                            background: "var(--eu-surface-2)",
-                            border: "1px solid var(--eu-border-soft)",
-                          }}
-                        >
-                          <div style={{ color: "var(--eu-muted)" }}>气温 / 露点差</div>
+                        <div className="eva-mini">
+                          <div className="eva-mini-k">气温/露点差</div>
                           <div
-                            className="text-sm font-bold"
+                            className="eva-mini-v"
                             style={{
                               color:
                                 (selectedSpot.atmosphere.dewSpreadC ?? 3) < 2
                                   ? "var(--eu-alert)"
-                                  : "var(--eu-ink)",
+                                  : undefined,
                             }}
                           >
-                            {selectedSpot.atmosphere.tempC ?? "—"}°C / Δ
-                            {selectedSpot.atmosphere.dewSpreadC ?? "—"}°
+                            {num(selectedSpot.atmosphere.tempC, 0)}°C/Δ
+                            {num(selectedSpot.atmosphere.dewSpreadC)}°
                           </div>
-                          <div className="text-[10px]" style={{ color: "var(--eu-muted)" }}>
+                          <div className="eva-mini-s">
                             {selectedSpot.atmosphere.dewSpreadC === null
                               ? "露点未知"
                               : (selectedSpot.atmosphere.dewSpreadC ?? 3) < 2
@@ -1020,79 +889,52 @@ export function AstroDashboard() {
                                 : "镜片结露风险低"}
                           </div>
                         </div>
-                        <div
-                          className="p-2"
-                          style={{
-                            background: "var(--eu-surface-2)",
-                            border: "1px solid var(--eu-border-soft)",
-                          }}
-                        >
-                          <div style={{ color: "var(--eu-muted)" }}>地面风 / 高空急流</div>
+                        <div className="eva-mini">
+                          <div className="eva-mini-k">地面风/急流</div>
                           <div
-                            className="text-sm font-bold"
+                            className="eva-mini-v"
                             style={{
                               color:
                                 (selectedSpot.atmosphere.jetStreamKmh ?? 0) >= 120
                                   ? "var(--eu-alert)"
-                                  : "var(--eu-ink)",
+                                  : undefined,
                             }}
                           >
-                            {selectedSpot.atmosphere.windSpeed10m ?? "—"} /{" "}
-                            {selectedSpot.atmosphere.jetStreamKmh !== null
-                              ? `${selectedSpot.atmosphere.jetStreamKmh}`
-                              : "—"}
-                            km/h
+                            {num(selectedSpot.atmosphere.windSpeed10m)} /{" "}
+                            {num(selectedSpot.atmosphere.jetStreamKmh, 0)}
+                            <span className="eva-mini-u">km/h</span>
                           </div>
-                          <div className="text-[10px]" style={{ color: "var(--eu-muted)" }}>
+                          <div className="eva-mini-s">
                             <Wind className="w-2.5 h-2.5 inline mr-0.5" />
-                            250hPa急流 · 湿度 {selectedSpot.atmosphere.humidityPct ?? "—"}%
+                            250hPa急流 · 湿度 {num(selectedSpot.atmosphere.humidityPct, 0)}%
                           </div>
                         </div>
-                        <div
-                          className="p-2"
-                          style={{
-                            background: "var(--eu-surface-2)",
-                            border: "1px solid var(--eu-border-soft)",
-                          }}
-                        >
-                          <div style={{ color: "var(--eu-muted)" }}>AOD / 能见度</div>
-                          <div className="text-sm font-bold" style={{ color: "var(--eu-ink)" }}>
-                            {selectedSpot.atmosphere.aod ?? "—"} ·{" "}
-                            {selectedSpot.atmosphere.visibilityKm ?? "—"}km
+                        <div className="eva-mini">
+                          <div className="eva-mini-k">AOD/能见度 km</div>
+                          <div className="eva-mini-v">
+                            {num(selectedSpot.atmosphere.aod, 2)} ·{" "}
+                            {num(selectedSpot.atmosphere.visibilityKm)}
                           </div>
-                          <div className="text-[10px]" style={{ color: "var(--eu-muted)" }}>
-                            PM2.5: {selectedSpot.atmosphere.pm25 ?? "—"} μg/m³
+                          <div className="eva-mini-s">
+                            PM2.5: {num(selectedSpot.atmosphere.pm25, 0)} μg/m³
                           </div>
                         </div>
                       </div>
                     </>
                   )}
+                  </div>
                 </div>
 
                 {/* Moon Phase & Astronomical Twilight Card */}
-                <div
-                  className="p-3.5"
-                  style={{
-                    background: "var(--eu-surface)",
-                    border: "1.5px solid var(--eu-border)",
-                  }}
-                >
-                  <div
-                    className="flex items-center justify-between pb-2 mb-2.5 text-xs"
-                    style={{
-                      borderBottom: "1px solid var(--eu-border-soft)",
-                      fontFamily: "var(--eva-mono), monospace",
-                    }}
-                  >
-                    <span
-                      className="font-bold flex items-center gap-1.5"
-                      style={{ color: "var(--eu-accent)" }}
-                    >
+                <div className="eva-card">
+                  <div className="eva-card-head">
+                    <span className="eva-card-title">
                       <Moon className="w-3.5 h-3.5" />
                       月相盈亏与天文晨昏 // EPHEMERIS
                     </span>
                     <span style={{ color: "var(--eu-mint)" }}>{selectedSpot.moon.phaseNameEn}</span>
                   </div>
+                  <div className="p-3.5">
 
                   <div className="flex items-center gap-4">
                     <MoonPhaseVisual moon={selectedSpot.moon} size={86} />
@@ -1149,6 +991,7 @@ export function AstroDashboard() {
                       </div>
                     </div>
                   </div>
+                  </div>
                 </div>
               </div>
             </section>
@@ -1157,7 +1000,16 @@ export function AstroDashboard() {
             {/* SECTION 5: ALL CANDIDATE SPOTS RANKING TABLE + DEEP SKY TARGETS */}
             <section className="grid grid-cols-1 xl:grid-cols-12 gap-4">
               <SpotRanking data={data} selectedSpot={selectedSpot} setSelectedSpotId={setSelectedSpotId} />
-              <TargetList selectedSpot={selectedSpot} />
+              <TargetList
+                selectedSpot={selectedSpot}
+                targetCode={targetCode}
+                onSelectTarget={(code) => {
+                  setTargetCode(code);
+                  const autoMode = recommendedModeForTarget(code);
+                  if (autoMode) setTargetMode(autoMode);
+                  runScan();
+                }}
+              />
             </section>
           </main>
         )}

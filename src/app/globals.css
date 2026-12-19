@@ -19,13 +19,27 @@ body {
   filter: invert(0.9) hue-rotate(180deg) brightness(0.72) contrast(1.12);
 }
 
+.eva-sat-base-layer {
+  filter: brightness(0.82) contrast(1.08) saturate(0.92);
+}
+
 .eva-viirs-layer {
   mix-blend-mode: screen;
+}
+
+.eva-aod-layer {
+  mix-blend-mode: screen;
+  filter: saturate(1.15) contrast(1.12);
 }
 
 .eva-ir-sat-layer {
   mix-blend-mode: screen;
   filter: contrast(1.18) saturate(0.85);
+}
+
+.eva-labels-layer {
+  pointer-events: none;
+  filter: brightness(1.08) contrast(1.1);
 }
 
 /* Always display X-axis time labels on both Line and Bar charts in NERV Original theme */
@@ -104,24 +118,24 @@ body {
 }
 
 .eva-magi-chamber[data-vote="APPROVED"] {
-  background: rgba(94, 227, 155, 0.14);
+  background: color-mix(in srgb, var(--eu-mint) 14%, transparent);
   border-color: var(--eu-mint);
 }
 
 .eva-magi-chamber[data-vote="CAUTION"] {
-  background: rgba(240, 135, 36, 0.15);
+  background: color-mix(in srgb, var(--eu-accent) 15%, transparent);
   border-color: var(--eu-accent);
 }
 
 .eva-magi-chamber[data-vote="ABORT"] {
-  background: rgba(227, 28, 24, 0.18);
+  background: color-mix(in srgb, var(--eu-alert) 18%, transparent);
   border-color: var(--eu-alert);
 }
 
 .night-plan {
   color: var(--eu-ink);
   background: var(--eu-surface);
-  border: 1px solid var(--eu-border);
+  border: 1.5px solid var(--eu-border);
   font-family: var(--eva-mono), monospace;
 }
 .night-plan strong,
@@ -140,13 +154,26 @@ body {
 }
 .night-plan input,
 .night-plan button {
-  padding: 5px 9px;
+  min-height: 28px;
+  padding: 0 10px;
   border: 1px solid var(--eu-border);
   background: var(--eu-surface-2);
+  font: inherit;
+}
+.night-plan input:focus-visible {
+  outline: 2px solid var(--eu-accent);
+  outline-offset: 1px;
 }
 .night-plan button {
   cursor: pointer;
   color: var(--eu-accent);
+  transition:
+    background-color 120ms var(--eu-ease-out),
+    border-color 120ms var(--eu-ease-out);
+}
+.night-plan button:hover {
+  background: color-mix(in srgb, var(--eu-accent) 14%, transparent);
+  border-color: var(--eu-accent);
 }
 .eu-shell main[aria-busy="true"] {
   opacity: 0.55;
@@ -193,7 +220,18 @@ body {
 }
 .map-pin {
   display: none;
+  place-items: center;
+  background: #080708;
+  border: 1px solid;
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  transform: translate(-50%, -50%);
+  font-size: 11px;
 }
+[data-overview="true"][data-sightlines="true"] .map-detail { display: none; }
+[data-overview="true"][data-sightlines="true"] .map-pin { display: grid; }
+
 @media (max-width: 768px) {
   .eu-shell header .city-search {
     flex: 1 0 100%;
@@ -203,20 +241,8 @@ body {
   .city-search input {
     font-size: 16px;
   }
-  .map-detail {
-    display: none;
-  }
-  .map-pin {
-    display: grid;
-    place-items: center;
-    background: #080708;
-    border: 1px solid;
-    border-radius: 50%;
-    width: 26px;
-    height: 26px;
-    transform: translate(-50%, -50%);
-    font-size: 11px;
-  }
+  .map-detail { display: none; }
+  .map-pin { display: grid; }
   .spot-ranking {
     min-width: 0;
   }
@@ -251,4 +277,400 @@ body {
   .spot-ranking td:nth-child(6)::before {
     content: "GFS ";
   }
+}
+
+/* ==========================================================================
+   Page chrome: one card, one header bar, one button, one segmented control.
+   Every colour comes from the shell's theme tokens, so NERV, MODERN, MONO and
+   the red night-vision override stay in step. NERV values are unchanged.
+   ========================================================================== */
+
+.eva-card {
+  background: var(--eu-surface);
+  border: 1.5px solid var(--eu-border);
+  min-width: 0;
+}
+
+.eva-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px 14px;
+  background: var(--eu-surface-2);
+  border-bottom: 1px solid var(--eu-border);
+  font-family: var(--eva-mono), monospace;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.eva-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--eu-accent);
+}
+
+.eva-card-note {
+  color: var(--eu-muted);
+}
+
+.eva-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+  color: var(--eu-muted);
+  font-family: var(--eva-mono), monospace;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.eva-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 16px;
+  background: var(--eu-surface);
+  border-bottom: 1px solid var(--eu-border-soft);
+  font-family: var(--eva-mono), monospace;
+  font-size: 12px;
+}
+
+/* Buttons: one height, one border, one hover. */
+.eva-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--eu-border);
+  background: transparent;
+  color: var(--eu-ink);
+  font-family: var(--eva-mono), monospace;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms var(--eu-ease-out),
+    border-color 120ms var(--eu-ease-out),
+    color 120ms var(--eu-ease-out);
+}
+
+.eva-btn:hover {
+  background: color-mix(in srgb, var(--eu-accent) 14%, transparent);
+  border-color: var(--eu-accent);
+}
+
+.eva-btn:focus-visible,
+.eva-seg-btn:focus-visible,
+.eva-opt:focus-visible {
+  outline: 2px solid var(--eu-accent);
+  outline-offset: 1px;
+}
+
+.eva-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.eva-btn-solid,
+.eva-btn-solid:hover {
+  background: var(--eu-accent);
+  border-color: var(--eu-accent);
+  color: var(--eu-accent-ink);
+  font-weight: 700;
+}
+
+.eva-btn-solid:hover {
+  background: color-mix(in srgb, var(--eu-accent) 86%, #fff);
+}
+
+.eva-btn-mint,
+.eva-btn-mint:hover {
+  border-color: var(--eu-mint);
+  color: var(--eu-mint);
+}
+
+.eva-btn-mint:hover {
+  background: color-mix(in srgb, var(--eu-mint) 14%, transparent);
+}
+
+.eva-btn-blue,
+.eva-btn-blue:hover {
+  background: var(--eu-blue);
+  border-color: var(--eu-blue);
+  color: var(--eu-accent-ink);
+  font-weight: 700;
+}
+
+.eva-btn-blue:hover {
+  background: color-mix(in srgb, var(--eu-blue) 86%, #fff);
+}
+
+.eva-btn[data-active="true"][data-tone="alert"] {
+  background: var(--eu-alert);
+  border-color: var(--eu-alert);
+  color: var(--eu-accent-ink);
+  font-weight: 700;
+}
+
+.eva-btn[data-active="true"][data-tone="mint"] {
+  background: color-mix(in srgb, var(--eu-mint) 16%, transparent);
+  border-color: var(--eu-border-soft);
+  color: var(--eu-mint);
+}
+
+/* Segmented control: a label and its options share one frame. */
+.eva-seg {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  border: 1px solid var(--eu-border-soft);
+  background: var(--eu-bg);
+  font-family: var(--eva-mono), monospace;
+  font-size: 12px;
+}
+
+.eva-seg-label {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  color: var(--eu-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.eva-seg-btn {
+  min-height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-left: 1px solid var(--eu-border-soft);
+  background: transparent;
+  color: var(--eu-ink);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms var(--eu-ease-out),
+    color 120ms var(--eu-ease-out);
+}
+
+.eva-seg-btn:hover {
+  background: color-mix(in srgb, var(--eu-accent) 14%, transparent);
+}
+
+.eva-seg-btn[data-active="true"] {
+  background: var(--eu-accent);
+  color: var(--eu-accent-ink);
+  font-weight: 700;
+}
+
+.eva-seg-btn[data-tone="mint"][data-active="true"] {
+  background: var(--eu-mint);
+}
+
+.eva-input {
+  width: 100%;
+  min-height: 28px;
+  padding: 0 10px 0 30px;
+  border: 1px solid var(--eu-border);
+  background: var(--eu-surface);
+  color: var(--eu-ink);
+  font-family: var(--eva-mono), monospace;
+  font-size: 12px;
+  outline: none;
+}
+
+.eva-input::placeholder {
+  color: var(--eu-muted);
+}
+
+.eva-input:focus {
+  border-color: var(--eu-accent);
+  box-shadow: 0 0 0 1px var(--eu-accent);
+}
+
+.eva-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--eu-border-soft);
+  color: var(--eu-ink);
+  font-family: var(--eva-mono), monospace;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.eva-opt:hover,
+.eva-opt:focus-visible {
+  background: color-mix(in srgb, var(--eu-accent) 18%, transparent);
+}
+
+/* Hero: the one card that glows. */
+.eva-hero {
+  background: var(--eu-surface);
+  border: 1.5px solid var(--eu-border);
+  box-shadow: var(--eu-glow);
+}
+
+.eva-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--eu-border);
+  color: var(--eu-accent);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.eva-chip-mint {
+  border-color: var(--eu-mint);
+  color: var(--eu-mint);
+}
+
+.eva-chip-solid {
+  border-color: transparent;
+  color: var(--eu-accent-ink);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  background: var(--eu-accent);
+}
+
+.eva-chip-solid[data-tone="mint"] {
+  background: var(--eu-mint);
+}
+
+.eva-chip-solid[data-tone="alert"] {
+  background: var(--eu-alert);
+}
+
+.eva-note {
+  padding-left: 10px;
+  border-left: 2px solid var(--eu-accent);
+  color: var(--eu-ink);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.eva-meta {
+  display: grid;
+  grid-template-columns: 1.1fr 0.7fr 1.6fr 0.7fr;
+  gap: 8px 16px;
+  margin: 0;
+}
+
+.eva-meta dt {
+  color: var(--eu-muted);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.eva-meta dd {
+  margin: 0;
+  color: var(--eu-ink);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.eva-mini {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--eu-border-soft);
+  background: var(--eu-surface-2);
+}
+
+.eva-mini-k {
+  color: var(--eu-muted);
+  font-size: 11px;
+}
+
+.eva-mini-v {
+  color: var(--eu-ink);
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.eva-mini-s {
+  color: var(--eu-muted);
+  font-size: 10px;
+}
+
+.eva-mini-u {
+  margin-left: 4px;
+  color: var(--eu-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.eva-row {
+  cursor: pointer;
+  transition: background-color 120ms var(--eu-ease-out);
+}
+
+.eva-row:hover {
+  background: color-mix(in srgb, var(--eu-accent) 12%, transparent);
+}
+
+.eva-row[data-selected="true"] {
+  background: color-mix(in srgb, var(--eu-accent) 18%, transparent);
+}
+
+@media (max-width: 640px) {
+  /* The group's accessible name stays on aria-label, so the label can go. */
+  .eva-seg-label {
+    display: none;
+  }
+  .eva-seg-btn:first-of-type {
+    border-left: 0;
+  }
+  .eva-meta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .eva-card-head {
+    padding: 7px 12px;
+  }
+}
+
+.map-time {
+  background: var(--eu-surface-2);
+  color: var(--eu-ink);
+  padding: 10px 12px;
+  border-top: 1px solid var(--eu-border-soft);
+  font: 12px/1.55 var(--eva-mono), monospace;
+  font-variant-numeric: tabular-nums;
+}
+.map-time button {
+  border: 1px solid var(--eu-border);
+  padding: 4px 8px;
+  min-width: 32px;
+  min-height: 30px;
+  cursor: pointer;
+}
+.map-time button:hover { color: var(--eu-accent); }
+.map-time button:disabled { opacity: .4; cursor: default; }
+.map-bearing {
+  width: max-content;
+  transform: translate(-50%,-50%);
+  background: rgba(6,4,5,.92);
+  border: 1px solid currentColor;
+  font: 600 11px/1.6 var(--eva-mono), monospace;
+  padding: 1px 5px;
+  pointer-events: none;
 }

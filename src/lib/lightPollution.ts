@@ -1,28 +1,12 @@
 import { PNG } from "pngjs";
 import type { LightPollutionInfo } from "./types";
 import { memoizeAsync } from "./cache";
-import { clamp, round1, destinationPoint } from "./utils";
+import { clamp, round1, destinationPoint, latLonToTilePixel } from "./utils";
 
 const TILE_ZOOM = 8;
-const TILE_SIZE = 256;
 
 // In-memory cache for fetched NASA VIIRS Black Marble PNGs (per serverless instance)
 const tileCache = memoizeAsync<PNG | null>(64, 30 * 86400_000);
-
-function latLonToTilePixel(lat: number, lon: number, zoom: number) {
-  const clampedLat = clamp(lat, -85.0511, 85.0511);
-  const n = Math.pow(2, zoom);
-  const xFloat = ((lon + 180) / 360) * n;
-  const latRad = (clampedLat * Math.PI) / 180;
-  const yFloat = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
-
-  const tileX = Math.floor(xFloat) % n;
-  const tileY = Math.floor(yFloat);
-  const px = clamp(Math.floor((xFloat - tileX) * TILE_SIZE), 0, TILE_SIZE - 1);
-  const py = clamp(Math.floor((yFloat - tileY) * TILE_SIZE), 0, TILE_SIZE - 1);
-
-  return { tileX, tileY, px, py };
-}
 
 async function fetchViirsTile(tileX: number, tileY: number): Promise<PNG | null> {
   const key = `${TILE_ZOOM}/${tileY}/${tileX}`;

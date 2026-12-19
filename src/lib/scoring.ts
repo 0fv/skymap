@@ -59,9 +59,10 @@ export function computeConsensusClouds(models: ModelForecast[]): {
   }
 
   const weightMap: Record<ModelForecast["model"], number> = {
-    ecmwf: 0.42,
-    icon: 0.35,
-    gfs: 0.23,
+    ecmwf: 0.32,
+    aifs: 0.28,
+    icon: 0.24,
+    gfs: 0.16,
   };
 
   let wSum = 0;
@@ -98,14 +99,112 @@ export function computeConsensusClouds(models: ModelForecast[]): {
   return { consensus, agreementPct: valid.length > 1 ? agreementPct : null };
 }
 
+export interface HourlyAgreementSlice {
+  durationMs: number;
+  models: Array<{
+    cloudTotal: number | null;
+    effCloud: number | null;
+    precipProb: number | null;
+  }>;
+}
+
+/**
+ * Hourly multi-model agreement (0-100, or null when < 2 models are available).
+ * Combines:
+ * - Hourly cloud spread (mean + peak)
+ * - Clear-window overlap across models
+ * - Precipitation disagreement across models
+ * - Valid model count & night coverage
+ */
+export function computeHourlyModelAgreement(params: {
+  slices: HourlyAgreementSlice[];
+  availableModelCount: number;
+  coverage: number;
+}): number | null {
+  if (params.availableModelCount < 2) return null;
+
+  let totalWeight = 0;
+  let weightedCloudSpread = 0;
+  let peakCloudSpread = 0;
+  let clearUnionWeight = 0;
+  let clearIntersectWeight = 0;
+  let precipWeight = 0;
+  let weightedPrecipSpread = 0;
+  let precipConflictWeight = 0;
+
+  for (const slice of params.slices) {
+    const w = Math.max(1, slice.durationMs);
+    const clouds = slice.models
+      .map((m) => m.effCloud ?? m.cloudTotal)
+      .filter((v): v is number => v !== null);
+    if (clouds.length >= 2) {
+      const spread = Math.max(...clouds) - Math.min(...clouds);
+      weightedCloudSpread += spread * w;
+      totalWeight += w;
+      if (spread > peakCloudSpread) peakCloudSpread = spread;
+
+      const clearFlags = clouds.map((c) => c <= 25);
+      if (clearFlags.some(Boolean)) {
+        clearUnionWeight += w;
+        if (clearFlags.every(Boolean)) clearIntersectWeight += w;
+      }
+    }
+
+    const precips = slice.models
+      .map((m) => m.precipProb)
+      .filter((v): v is number => v !== null);
+    if (precips.length >= 2) {
+      const pSpread = Math.max(...precips) - Math.min(...precips);
+      weightedPrecipSpread += pSpread * w;
+      precipWeight += w;
+      const rainyFlags = precips.map((p) => p >= 25);
+      if (rainyFlags.some(Boolean) && !rainyFlags.every(Boolean)) {
+        precipConflictWeight += w;
+      }
+    }
+  }
+
+  if (totalWeight === 0) return null;
+
+  const avgCloudSpread = weightedCloudSpread / totalWeight;
+  // Blend mean hourly spread (70%) and peak spread (30%) so brief major splits still penalize confidence.
+  const effectiveCloudSpread = avgCloudSpread * 0.7 + peakCloudSpread * 0.3;
+  let score = 100 - effectiveCloudSpread * 0.95;
+
+  // Penalize non-overlapping clear windows (e.g. opposite-phase clear/cloudy schedules).
+  if (clearUnionWeight > 0) {
+    const clearOverlap = clearIntersectWeight / clearUnionWeight;
+    score -= (1 - clearOverlap) * 24;
+  }
+
+  // Penalize precipitation disagreement across models.
+  if (precipWeight > 0) {
+    const avgPrecipSpread = weightedPrecipSpread / precipWeight;
+    const conflictRatio = precipConflictWeight / precipWeight;
+    score -= avgPrecipSpread * 0.25 + conflictRatio * 18;
+  }
+
+  // Slight penalty when only 2 of 3 models are available or night coverage is partial.
+  if (params.availableModelCount === 2) score -= 5;
+  if (params.coverage < 0.9) score -= (0.9 - params.coverage) * 25;
+
+  return Math.round(clamp(score, 10, 100));
+}
+
 export function computeMagiConsensus(votes: {
   melchior: MagiVote;
+  aifs?: MagiVote;
   balthasar: MagiVote;
   casper: MagiVote;
 }): MagiVote {
-  const list = [votes.melchior, votes.balthasar, votes.casper];
+  const list = [votes.melchior, ...(votes.aifs ? [votes.aifs] : []), votes.balthasar, votes.casper];
   const approved = list.filter((v) => v === "APPROVED").length;
   const aborted = list.filter((v) => v === "ABORT").length;
+  if (list.length >= 4) {
+    if (approved >= 3 || (approved >= 2 && aborted === 0)) return "APPROVED";
+    if (aborted >= 3 || (aborted >= 2 && approved === 0)) return "ABORT";
+    return "CAUTION";
+  }
   if (approved >= 2) return "APPROVED";
   if (aborted >= 2) return "ABORT";
   return "CAUTION";
@@ -321,16 +420,20 @@ export function scoreCandidateSpot(params: {
         : { sky: 0.48, atm: 0.24, elev: 0.12, prox: 0.16 };
 
   if (targetMode === "planetary") {
-    // Prioritize seeing over sky brightness for bright targets.
+    // Prioritize seeing over sky brightness for bright targets, while keeping all 3 strategies distinct.
     weights =
-      params.mode === "nearby"
-        ? { sky: 0.05, atm: 0.58, elev: 0.07, prox: 0.3 }
-        : { sky: 0.08, atm: 0.68, elev: 0.1, prox: 0.14 };
+      params.mode === "darksky"
+        ? { sky: 0.16, atm: 0.68, elev: 0.12, prox: 0.04 }
+        : params.mode === "nearby"
+          ? { sky: 0.05, atm: 0.56, elev: 0.07, prox: 0.32 }
+          : { sky: 0.08, atm: 0.66, elev: 0.1, prox: 0.16 };
   } else if (targetMode === "milkyway" || targetMode === "meteor") {
     weights =
-      params.mode === "nearby"
-        ? { sky: 0.42, atm: 0.2, elev: 0.1, prox: 0.28 }
-        : { sky: 0.56, atm: 0.22, elev: 0.14, prox: 0.08 };
+      params.mode === "darksky"
+        ? { sky: 0.64, atm: 0.2, elev: 0.12, prox: 0.04 }
+        : params.mode === "nearby"
+          ? { sky: 0.38, atm: 0.2, elev: 0.08, prox: 0.34 }
+          : { sky: 0.52, atm: 0.22, elev: 0.12, prox: 0.14 };
   }
 
   // For planetary mode, seeing matters even more inside atmScore
@@ -350,16 +453,7 @@ export function scoreCandidateSpot(params: {
   // Final Physics-Gated Score
   const totalRounded = Math.round(clamp(weatherGate * clearSkyQuality * params.targetFactor, 0, 100));
 
-  const grade: "S" | "A" | "B" | "C" | "D" =
-    totalRounded >= 80
-      ? "S"
-      : totalRounded >= 68
-        ? "A"
-        : totalRounded >= 52
-          ? "B"
-          : totalRounded >= 36
-            ? "C"
-            : "D";
+  const grade = gradeFor(totalRounded);
 
   // Observation scenario tag
   let observationTag = "气象受阻 · 不建议出行";
@@ -416,4 +510,9 @@ export function scoreCandidateSpot(params: {
     observationTag,
     summary: highlights.join(" · "),
   };
+}
+
+
+export function gradeFor(score: number): "S" | "A" | "B" | "C" | "D" {
+  return score >= 80 ? "S" : score >= 68 ? "A" : score >= 52 ? "B" : score >= 36 ? "C" : "D";
 }

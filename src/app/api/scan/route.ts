@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { evaluate, rank, recommendable } from "@/lib/forecast";
+import { fetchTerrainHorizon } from "@/lib/horizon";
 import { sampleLightPollutionBatch } from "@/lib/lightPollution";
 import { fetchSpaceWeather, getUpcomingMeteorEvents } from "@/lib/spaceWeather";
 import { discoverRealCandidateSpots } from "@/lib/spots";
 import { weatherFor } from "@/lib/weather";
 import { observingDate } from "@/lib/observingDate";
-import { readOptions } from "@/lib/request";
+import { readOptionsAsync } from "@/lib/request";
 import type { ScanResponse } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
@@ -36,32 +37,50 @@ function buildIrFrames(
 
 const WEEKDAYS_CN = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
-export async function GET(request: Request) {
-  const { lat, lon, name: originName, settings, dayOffset, savedSpots } = readOptions(request);
+async function handleScan(request: Request) {
+  const {
+    lat,
+    lon,
+    name: originName,
+    originIsWater,
+    settings,
+    dayOffset,
+    savedSpots,
+  } = await readOptionsAsync(request);
   const now = new Date();
-  const { radiusKm, mode, targetMode } = settings;
+  const { radiusKm, mode, targetMode, targetCode } = settings;
   const [grid, spaceWeather] = await Promise.all([
-    discoverRealCandidateSpots(originName, lat, lon, radiusKm, savedSpots),
+    discoverRealCandidateSpots(originName, lat, lon, radiusKm, savedSpots, originIsWater, mode),
     fetchSpaceWeather(lat),
   ]);
-  const [weather, light] = await Promise.all([weatherFor(grid, now), sampleLightPollutionBatch(grid, true)]);
-  const nights = Array.from({ length: 5 }, (_, day) =>
-    grid.map((site, i) => evaluate(site, weather[i], light[i], settings, now, day)).sort(rank),
+  const [weather, light, horizons] = await Promise.all([
+    weatherFor(grid, now),
+    sampleLightPollutionBatch(grid, true),
+    Promise.all(grid.map((s) => (s.isWater ? null : fetchTerrainHorizon(s.lat, s.lon)))),
+  ]);
+  const anchorDates = Array.from({ length: 5 }, (_, day) => observingDate(lat, lon, now, day));
+  const nights = anchorDates.map((anchorDate, day) =>
+    grid
+      .map((site, i) =>
+        evaluate(site, weather[i], light[i], settings, now, day, anchorDate, horizons[i], weather[0]),
+      )
+      .sort(rank),
   );
   const sortedSpots = nights[dayOffset];
   const bestSpot = sortedSpots.find(recommendable);
   const origin = sortedSpots.find((s) => s.id === "P-00")!;
-  const fiveNights = nights.map((spots, dayOffset) => {
-    const d = observingDate(lat, lon, now, dayOffset);
+  const fiveNights = nights.map((spots, idx) => {
+    const d = anchorDates[idx];
     const ref = spots[0];
     const dow = d.getDay();
     return {
-      dayOffset,
+      dayOffset: idx,
       dateLabel: String(d.getMonth() + 1).padStart(2, "0") + "/" + String(d.getDate()).padStart(2, "0"),
-      weekdayCn: dayOffset === 0 ? "今夜" : dayOffset === 1 ? "明夜" : WEEKDAYS_CN[dow],
+      weekdayCn: idx === 0 ? "今夜" : idx === 1 ? "明夜" : WEEKDAYS_CN[dow],
       isWeekend: dow === 5 || dow === 6,
       moonIllumPct: ref.moon.illuminationPct,
       avgCloudPct: ref.consensusCloud ? Math.round(ref.consensusCloud.total) : null,
+      confidence: ref.status === "unavailable" ? null : ref.forecastConfidence,
       bestScore: ref.status === "unavailable" ? null : ref.scores.total,
       grade: ref.grade,
       bestName: recommendable(ref) ? ref.name : null,
@@ -98,10 +117,11 @@ export async function GET(request: Request) {
     radiusKm,
     mode,
     targetMode,
+    targetCode,
     dayOffset,
     fiveNights,
     spaceWeather,
-    meteorEvents: getUpcomingMeteorEvents(observingDate(lat, lon, now, dayOffset)),
+    meteorEvents: getUpcomingMeteorEvents(anchorDates[dayOffset]),
     moon: origin.moon,
     twilight: origin.twilight,
     satellite: {
@@ -119,4 +139,12 @@ export async function GET(request: Request) {
   };
 
   return NextResponse.json(response);
+}
+
+export async function GET(request: Request) {
+  return handleScan(request);
+}
+
+export async function POST(request: Request) {
+  return handleScan(request);
 }

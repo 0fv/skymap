@@ -21,3 +21,9 @@ export function shiftDate(noon: TZDate, days: number) {
   date.setDate(date.getDate() + days);
   return date;
 }
+
+// Keep all candidate spots in a scan anchored to the origin's observing calendar date.
+export function anchorObservingDate(lat: number, lon: number, anchor: TZDate) {
+  const zone = zoneAt(lat, lon);
+  return new TZDate(anchor.getFullYear(), anchor.getMonth(), anchor.getDate(), 12, zone);
+}
