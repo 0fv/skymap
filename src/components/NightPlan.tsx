@@ -164,7 +164,7 @@ export function NightPlan({
       const m = s[key];
       return {
         key,
-        label: modelLabel(m, key === "ecmwf" ? "ECMWF IFS" : undefined),
+        label: modelLabel(m, key === "ecmwf" ? m.label : undefined),
         available: m.available,
         index: m.summary?.stargazingIndex ?? null,
         cloud: m.nightAvgCloud?.total ?? null,
@@ -568,6 +568,7 @@ export function NightPlan({
                 participants.map((id) => id.toUpperCase() + " " + Math.round(modelWeights[id] * 100)).join("、") + "）。"
               : "所有模型仅供参考，综合决策已暂停。"}
             各模型独立计算天气和晴窗，降水缺报会中断晴窗。
+            IFS HRES 不提供 250 hPa 急流，单模型深空视宁度按缺报规则估算，行星和月面不单独评分。
             {s.gfs.referenceOnly ? "GFS 能见度仅在自身预报中使用。" : "透明度可使用 GFS 能见度及共享空气质量数据。"}
             {modelCols.map(
               (col) =>

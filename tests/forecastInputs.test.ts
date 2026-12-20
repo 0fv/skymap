@@ -96,7 +96,7 @@ test("model preferences accept GET and POST, including the previous AIFS setting
 });
 
 test("all 16 model selections isolate rain, wind, votes, GFS visibility and shared forecast caches", async (t) => {
-  const sources = ["ecmwf_ifs025", "ecmwf_aifs025_single", "icon_seamless", "gfs_seamless"];
+  const sources = ["ecmwf_ifs", "ecmwf_aifs025_single", "icon_seamless", "gfs_seamless"];
   const nodes = ["melchior", "aifs", "balthasar", "casper"] as const;
   inputs(t, (h, model) => {
     const i = sources.indexOf(model);
@@ -227,7 +227,7 @@ test("wind consensus rejects a calm ICON outlier, flags a lone storm and blocks 
     h.wind_speed_10m.fill(42);
     h.wind_speed_80m.fill(44);
   });
-  windy = ["ecmwf_ifs025", "ecmwf_aifs025_single", "gfs_seamless"];
+  windy = ["ecmwf_ifs", "ecmwf_aifs025_single", "gfs_seamless"];
   const storm = plan(await load(3));
   assert.equal(storm.atmosphere.windSpeed10m, 42);
   assert.equal(storm.atmosphere.windShear, 2);

@@ -584,7 +584,7 @@ export function TargetList({
           fontFamily: "var(--eva-mono), monospace",
         }}
       >
-        数据源: Open-Meteo (ECMWF IFS 0.25° / ECMWF AIFS AI / DWD ICON / NOAA GFS / Elevation / AQ) · David Lorenz Light Pollution Atlas 2025 · VIIRS 2025 (Source: EOG, Colorado School of Mines) · NASA GIBS IR · OpenNGC (KStars) · Astronomy Engine
+        数据源: Open-Meteo ({selectedSpot.ecmwf.label} / ECMWF AIFS AI / DWD ICON / NOAA GFS / Elevation / AQ) · David Lorenz Light Pollution Atlas 2025 · VIIRS 2025 (Source: EOG, Colorado School of Mines) · NASA GIBS IR · OpenNGC (KStars) · Astronomy Engine
       </div>
     </div>
   );

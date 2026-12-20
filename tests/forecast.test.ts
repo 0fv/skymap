@@ -263,7 +263,7 @@ test("missing cloud cover does not discard valid precipitation data", async (t) 
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     const res = await raw(input);
     const url = String(input);
-    if (!res.ok || !url.includes("ecmwf_ifs025")) return res;
+    if (!res.ok || new URL(url).searchParams.get("models") !== "ecmwf_ifs") return res;
     const payload = await res.json();
     const locs = Array.isArray(payload) ? payload : [payload];
     for (const loc of locs) {
@@ -287,7 +287,7 @@ test("opposite-phase hourly cloud cover yields low model agreement, not 100%", a
     const res = await raw(input);
     const url = String(input);
     if (!res.ok || !url.includes("api.open-meteo.com/v1/forecast")) return res;
-    const isEcmwf = url.includes("ecmwf_ifs025");
+    const isEcmwf = new URL(url).searchParams.get("models") === "ecmwf_ifs";
     const payload = await res.json();
     const locs = Array.isArray(payload) ? payload : [payload];
     for (const loc of locs) {
@@ -408,7 +408,7 @@ test("ECMWF independent score and hourly pro-clock data are isolated from ICON/G
     const n = url.searchParams.get("latitude")?.split(",").length ?? 1;
     if (!model) return new Response(null, { status: 503 });
     const hours = Array.from({ length: 192 }, (_, i) => i - 24);
-    const cloudVal = model === "ecmwf_ifs025" ? 0 : otherCloud;
+    const cloudVal = model === "ecmwf_ifs" ? 0 : otherCloud;
     const data = {
       elevation: 50,
       hourly: {
@@ -600,7 +600,7 @@ test("IFS gaps remain missing when the other three models disagree about rain an
     const h = record.hourly;
     for (let i = 0; i < h.time.length; i++) {
       if (h.time[i] < "2026-12-19T14" || h.time[i] >= "2026-12-19T18") continue;
-      if (model === "ecmwf_ifs025") {
+      if (model === "ecmwf_ifs") {
         for (const k of [
           "relative_humidity_2m",
           "wind_speed_10m",

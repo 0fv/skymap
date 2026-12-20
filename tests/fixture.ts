@@ -27,7 +27,7 @@ export function fixture(scenario: Scenario, visibility = 13600) {
         relative_humidity_2m: hours.map(() => 50),
         wind_speed_10m: hours.map(() => 5),
         wind_speed_80m: hours.map(() => 7),
-        wind_speed_250hPa: hours.map(() => 50),
+        wind_speed_250hPa: hours.map(() => (model === "ecmwf_ifs" ? null : 50)),
       },
     };
     return Response.json(n === 1 ? data : Array(n).fill(data));

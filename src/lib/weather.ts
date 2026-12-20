@@ -9,10 +9,12 @@ type Data = { time: string[]; [key: string]: (number | null)[] | string[] };
 type Raw = { hourly?: Data; elevation?: number };
 const fields =
   "cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,temperature_2m,relative_humidity_2m,dew_point_2m,wind_speed_10m,precipitation_probability";
-const withUpperAir = fields + ",wind_speed_80m,wind_speed_250hPa";
+const withWind80m = fields + ",wind_speed_80m";
+const withUpperAir = withWind80m + ",wind_speed_250hPa";
 const extended = withUpperAir + ",visibility";
 const sources = {
-  ecmwf: ["ecmwf_ifs025", withUpperAir, "MELCHIOR-1", "ECMWF IFS 0.25°"],
+  // Open-Meteo does not supply pressure-level winds on the native HRES grid.
+  ecmwf: ["ecmwf_ifs", withWind80m, "MELCHIOR-1", "ECMWF IFS HRES 9 km"],
   aifs: ["ecmwf_aifs025_single", withUpperAir, "AIFS-AI", "ECMWF AIFS 0.25° (AI)"],
   icon: ["icon_seamless", withUpperAir, "BALTHASAR-2", "DWD ICON SEAMLESS"],
   gfs: ["gfs_seamless", extended, "CASPER-3", "NOAA GFS SEAMLESS"],
@@ -21,8 +23,8 @@ type Batch = { rows: Raw[]; fetched: number; publication: Publication | null };
 type Publication = { run: number; published: number; interval: number };
 // Seamless forecasts blend grids. These two metadata feeds describe their global components.
 const metadataIds = {
-  ecmwf: "ecmwf_ifs025",
-  aifs: "ecmwf_aifs025_single",
+  ecmwf: sources.ecmwf[0],
+  aifs: sources.aifs[0],
   icon: "dwd_icon",
   gfs: "ncep_gfs013",
 };

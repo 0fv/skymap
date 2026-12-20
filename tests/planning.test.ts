@@ -49,7 +49,7 @@ test("earlier rain is reported separately from the M42 window", async (t) => {
     if (!r.ok) return r;
     const h = (await r.json()).hourly;
     const url = new URL(String(input));
-    if (url.searchParams.get("models") === "ecmwf_ifs025" && url.searchParams.get("latitude") === "39.9102") {
+    if (url.searchParams.get("models") === "ecmwf_ifs" && url.searchParams.get("latitude") === "39.9102") {
       h.precipitation_probability[h.time.indexOf("2026-12-19T12:00")] = 95; // 11–12 UTC
     }
     return Response.json({ hourly: h, elevation: 50 });
@@ -106,7 +106,8 @@ test("one valid model per slot cannot be promoted by another model's rain data",
     const r = await clear(input);
     if (!r.ok) return r;
     const data = await r.json();
-    if (!String(input).includes("ecmwf_ifs025")) data.hourly.precipitation_probability.fill(null);
+    if (new URL(String(input)).searchParams.get("models") !== "ecmwf_ifs")
+      data.hourly.precipitation_probability.fill(null);
     return Response.json(data);
   });
   const s = await read(39.9104);
@@ -118,8 +119,10 @@ test("one valid model per slot cannot be promoted by another model's rain data",
 test("model publication, fetch time and cache age stay separate, later nights lose confidence", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now });
   let forecasts = 0;
+  const requests: URL[] = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     const url = String(input);
+    requests.push(new URL(url));
     if (url.includes("/static/meta.json")) {
       const age = url.includes("dwd_icon") ? 16 : 1;
       return Response.json({
@@ -134,6 +137,14 @@ test("model publication, fetch time and cache age stay separate, later nights lo
   const req = () => new Request("http://local/?lat=39.9105&lon=116.4&targetMode=planetary&radius=60");
   const first: ScanResponse = await (await scan(req())).json();
   const s = first.spots[0];
+  const hres = requests.find((url) => url.searchParams.get("models") === "ecmwf_ifs");
+  const fields = hres?.searchParams.get("hourly")?.split(",") ?? [];
+  assert.ok(fields.includes("wind_speed_80m"));
+  assert.ok(!fields.includes("wind_speed_250hPa"));
+  assert.ok(requests.some((url) => url.pathname === "/data/ecmwf_ifs/static/meta.json"));
+  assert.equal(s.ecmwf.label, "ECMWF IFS HRES 9 km");
+  assert.equal(s.timeline[0].models?.ecmwf?.jetStreamKmh, null);
+  assert.equal(s.atmosphere.jetStreamKmh, 50);
   assert.equal(s.ecmwf.timing.runAt, "2026-12-18T22:00:00.000Z");
   assert.equal(s.ecmwf.timing.publishedAt, "2026-12-19T03:00:00.000Z");
   assert.equal(s.ecmwf.timing.freshness, "fresh");
