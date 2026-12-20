@@ -10,6 +10,7 @@ import {
   TARGET_CATALOG,
 } from "@/lib/targets";
 import type { CandidateSpot, SkyTarget, SkyTargetCategory } from "@/lib/types";
+import { glowTone } from "./glowTone";
 import { eventTime, localRange } from "@/lib/localTime";
 import { MoonEvents } from "./MoonEvents";
 
@@ -24,13 +25,6 @@ const CATEGORY_COLORS: Record<SkyTargetCategory, string> = {
   meteor: "#fb923c",
   other: "var(--eu-muted)",
 };
-
-function glowRating(glow: number | null): { label: string; color: string } {
-  if (glow === null) return { label: "未知", color: "var(--eu-muted)" };
-  if (glow <= 35) return { label: `低光害 (${Math.round(glow)})`, color: "var(--eu-mint)" };
-  if (glow <= 95) return { label: `中等光害 (${Math.round(glow)})`, color: "var(--eu-accent)" };
-  return { label: `较强光害 (${Math.round(glow)})`, color: "var(--eu-alert)" };
-}
 
 export function TargetList({
   selectedSpot,
@@ -334,11 +328,11 @@ export function TargetList({
                 </b>
               </div>
               <div>
-                <span style={{ color: "var(--eu-muted)" }}>方位光害: </span>
-                <b style={{ color: glowRating(plan.directionGlow).color }}>
+                <span style={{ color: "var(--eu-muted)" }}>方位灯光 (nW/cm²/sr) · </span>
+                <b style={{ color: glowTone(plan.directionGlow).color }}>
                   {plan.avgAzimuthDeg == null
                     ? "—"
-                    : `${plan.directionLabel}(${plan.avgAzimuthDeg}°) · ${glowRating(plan.directionGlow).label}`}
+                    : `${plan.directionLabel}(${plan.avgAzimuthDeg}°) · ${glowTone(plan.directionGlow).label}`}
                 </b>
               </div>
               {plan.horizonObstructionDeg !== null && (
@@ -590,8 +584,7 @@ export function TargetList({
           fontFamily: "var(--eva-mono), monospace",
         }}
       >
-        数据源: Open-Meteo (ECMWF IFS 0.25° / ECMWF AIFS AI / DWD ICON / NOAA GFS / Elevation / AQ) · NASA GIBS VIIRS Black
-        Marble · NASA GIBS IR · OpenNGC (KStars) · Astronomy Engine
+        数据源: Open-Meteo (ECMWF IFS 0.25° / ECMWF AIFS AI / DWD ICON / NOAA GFS / Elevation / AQ) · David Lorenz Light Pollution Atlas 2025 · VIIRS 2025 (Source: EOG, Colorado School of Mines) · NASA GIBS IR · OpenNGC (KStars) · Astronomy Engine
       </div>
     </div>
   );

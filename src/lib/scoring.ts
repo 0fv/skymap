@@ -1,5 +1,6 @@
 import type {
   AtmosphericInfo,
+  CandidateSpot,
   CloudLayers,
   DurationMode,
   LightPollutionInfo,
@@ -11,6 +12,7 @@ import type {
   SpotScores,
 } from "./types";
 import { clamp, round1 } from "./utils";
+import { naturalSqm, skyQuality } from "./nightSky";
 import { profiles, type Profile } from "./profiles";
 
 export { profiles, type Profile };
@@ -145,13 +147,8 @@ export function computeHourlyModelAgreement(params: {
   return Math.round(clamp(score, 10, 100));
 }
 
-export function computeMagiConsensus(votes: {
-  melchior: MagiVote;
-  aifs?: MagiVote;
-  balthasar: MagiVote;
-  casper: MagiVote;
-}): MagiVote {
-  const list = [votes.melchior, ...(votes.aifs ? [votes.aifs] : []), votes.balthasar, votes.casper];
+export function computeMagiConsensus(votes: CandidateSpot["magiVotes"]): MagiVote {
+  const list = Object.values(votes);
   const approved = list.filter((v) => v === "APPROVED").length;
   const aborted = list.filter((v) => v === "ABORT").length;
   if (list.length >= 4) {
@@ -170,7 +167,6 @@ export function minimumRecommendedMinutes(desired: number, mode: DurationMode) {
 
 const linear = (x: number, a: number, b: number) => clamp((x - a) / (b - a), 0, 1);
 const sin = (degrees: number) => Math.sin((degrees * Math.PI) / 180);
-const skyQuality = (sqm: number) => linear(sqm, 18, 21.6);
 
 // Only the moonless sky background limits this hypothetical ideal exposure.
 // Compare the same rounded numbers the photographer sees on the score card.
@@ -262,7 +258,7 @@ export function scoreSample(
   const proximity = profile === "meteor" ? 1 : 1 + Math.max(0, 1 - (sky.moonSep ?? 90) / 90) ** 2;
   const moon = 19 * sky.fraction ** 2.2 * Math.max(0, sin(sky.moonAlt)) * proximity;
   const effectiveSqm =
-    base == null || moon === 0 ? base : 22 - 2.5 * Math.log10(10 ** (0.4 * (22 - base)) + moon);
+    base == null || moon === 0 ? base : naturalSqm - 2.5 * Math.log10(10 ** (0.4 * (naturalSqm - base)) + moon);
   const height = linear(sin(sky.altitude), sin(min), sin(full));
   const qualities = [
     effectiveSqm == null ? 1 : skyQuality(effectiveSqm),

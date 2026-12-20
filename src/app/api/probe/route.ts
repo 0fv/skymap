@@ -18,7 +18,7 @@ async function handleProbe(request: Request) {
     weatherFor(
       distKm ? [{ lat, lon }, { lat: originLat, lon: originLon }] : [{ lat, lon }],
       now,
-      settings.includeAifs,
+      settings.disabledModels,
     ),
     sampleLightPollutionBatch(
       [{ lat, lon, sqm: savedSpots.find((s) => haversineKm(lat, lon, s.lat, s.lon) < 0.05)?.sqm }],
@@ -47,10 +47,10 @@ async function handleProbe(request: Request) {
   const site: RealSpotCandidate = {
     id: "PROBE",
     name: placeName,
-    category: isWater ? "海域点选" : "地图点选",
+    category: isWater ? "海域点选" : "自选机位",
     accessNote: isWater
-      ? "当前点击位于水域/海洋，仅作气象与光害参考"
-      : `自定义点选坐标 ${lat.toFixed(4)}°, ${lon.toFixed(4)}° · 距基准点 ${distKm}km`,
+      ? "所选坐标位于水域/海洋，仅作气象与光害参考"
+      : `自选坐标 ${lat.toFixed(6)}°, ${lon.toFixed(6)}° · 距基准点 ${distKm}km`,
     isWater,
     source: "GEO_FILL",
     sector: "CUSTOM-PROBE",

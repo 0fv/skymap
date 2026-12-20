@@ -67,10 +67,18 @@ async function main() {
         );
       });
       let requests = 0;
+      let geocodes = 0;
       let lastScan: ScanResponse;
       let lastProbe: SpotForecast;
       await page.route("**/*", async (route) => {
         const url = route.request().url();
+        if (url.startsWith("https://djlorenz.github.io/astronomy/image_tiles/")) {
+          assert.match(url, /tiles2025\/tile_[0-6]_\d+_\d+\.png$/);
+          return route.fulfill({
+            contentType: "image/png",
+            body: PNG.sync.write(new PNG({ width: 1024, height: 1024 })),
+          });
+        }
         if (url.startsWith("https://eccharts.ecmwf.int/wms/") && url.includes("layers=composition_aod550")) {
           assert.ok(url.includes("styles=sh_BuYlRd_aod_lowthreshold"));
           assert.match(url, /time=2026-12-\d\dT\d\d%3A00%3A00Z/);
@@ -91,6 +99,10 @@ async function main() {
             },
           });
         if (!url.startsWith(root)) return route.abort();
+        if (url.includes("/api/geocode")) {
+          geocodes++;
+          return route.fulfill({ json: { results: [{ id: "city", name: "成都", displayName: "成都", lat: 30.57, lon: 104.07 }] } });
+        }
         if (url.includes("/api/locate"))
           return route.fulfill({ json: { lat: 39.9042, lon: 116.4074, name: "北京" } });
         if (url.includes("/api/scan") || url.includes("/api/probe")) {
@@ -166,6 +178,7 @@ async function main() {
         const amap = new URL((await hero.getByRole("link", { name: "高德导航" }).getAttribute("href"))!);
         const google = new URL((await hero.getByRole("link", { name: "Google Maps" }).getAttribute("href"))!);
         assert.equal(amap.searchParams.get("position"), `${site.lon},${site.lat}`);
+        assert.equal(amap.searchParams.get("coordinate"), "wgs84");
         assert.equal(google.searchParams.get("query"), `${site.lat},${site.lon}`);
       };
       const checkSelection = async (site?: SpotForecast) => {
@@ -231,6 +244,17 @@ async function main() {
       await toggle.click();
       assert.equal(await timeline.count(), 0);
       await toggle.click();
+      assert.equal(lastScan!.satellite.viirsDate, "2025-01-01");
+      const atlasButton = page.getByRole("button", { name: /天顶光害 2025/ });
+      const atlasTile = page.locator(".eva-atlas-layer img.leaflet-tile-loaded").first();
+      await atlasTile.waitFor();
+      assert.equal(await atlasTile.evaluate((img) => img.clientWidth), 1024);
+      await atlasButton.click();
+      assert.equal(await page.getByLabel("天顶光害图例").count(), 0);
+      assert.equal(await atlasTile.count(), 0);
+      await atlasButton.click();
+      await atlasTile.waitFor();
+      assert.match(await page.getByLabel("天顶光害图例").innerText(), /David Lorenz 2025/);
       const aod = page.getByRole("button", { name: /气溶胶 AOD/ });
       await aod.click();
       const legend = page.getByLabel("气溶胶观测图例");
@@ -299,7 +323,7 @@ async function main() {
         assert.equal(await marker.getAttribute("title"), null);
         const summary = await page.locator(".map-site-summary").innerText();
         assert.ok(summary.includes((await marker.getAttribute("aria-label"))!));
-        assert.match(summary, /光害 B/);
+        assert.match(summary, /无月 SQM/);
         assert.match(summary, /云量/);
         await page.locator(".map-ridge").waitFor();
         await page.locator(".map-bearing").filter({ hasText: "M42" }).waitFor();
@@ -401,13 +425,17 @@ async function main() {
       const lockedName = await page.locator(".night-plan strong").first().innerText();
       assert.match(await ephemeris.innerText(), /自选点[\s\S]*月出\s+12\/23/);
       assert.match(await copyBriefing(), /观测点 自选点[\s\S]*月出 12\/23/);
-      const aifsSwitch = page.getByRole("switch", { name: "AIFS AI 参与决策" });
+      const switches = hero.getByRole("switch");
+      assert.equal(await switches.count(), 4);
+      const aifsSwitch = hero.getByRole("switch", { name: "AIFS AI 参与决策" });
       assert.equal(await aifsSwitch.isChecked(), true);
       await aifsSwitch.click();
       await idle();
       assert.ok(lastScan!.spots.every((s) => s.aifs.referenceOnly && s.modelCount === 3));
       assert.equal(lastProbe!.aifs.referenceOnly, true);
       assert.match(await hero.innerText(), /仅供参考/);
+      if (process.env.TEST_SCREEN_DIR)
+        await switches.first().locator("xpath=../..").screenshot({ path: process.env.TEST_SCREEN_DIR + "/models-" + width + ".png" });
       assert.match(await copyBriefing(), /3\/3（AIFS 仅供参考）/);
       await page.locator(".grid-cols-5 button").first().click();
       await idle();
@@ -456,9 +484,54 @@ async function main() {
       await idle();
       assert.equal(await aifsSwitch.isChecked(), false);
       assert.ok(lastScan!.spots.every((s) => s.aifs.referenceOnly));
-      await aifsSwitch.click();
+      await switches.nth(0).click();
+      await switches.nth(2).click();
+      await idle();
+      assert.ok(lastScan!.spots.every((s) => !s.gfs.referenceOnly && s.decisionModelCount === 1 && !s.recommendedStart));
+      await switches.nth(3).press("Space");
+      await idle();
+      assert.match(await hero.innerText(), /决策已暂停/);
+      assert.equal(lastScan!.bestSpotId, null);
+      assert.ok(lastScan!.spots.every((s) => s.modelCount === 0 && s.scores.total === null));
+      await page.reload();
+      await idle();
+      assert.equal(await hero.getByRole("switch", { checked: false }).count(), 4);
+      for (const card of await switches.all()) await card.click();
       await idle();
       assert.ok(lastScan!.spots.every((s) => !s.aifs.referenceOnly && s.modelCount === 4));
+      const search = page.getByLabel("搜索观测地");
+      const source = page.getByLabel("坐标来源");
+      const beforeInvalidInput = requests;
+      await search.fill("86,116");
+      await search.press("Enter");
+      await page.getByText(/纬度范围/).waitFor({ timeout: 2000 });
+      assert.equal(requests, beforeInvalidInput);
+      await search.fill("37.56, 126.97");
+      assert.equal(await source.inputValue(), "WGS84");
+      await search.fill("116.40337249，39.91793075");
+      assert.equal(await source.inputValue(), "GCJ02");
+      if (process.env.TEST_SCREEN_DIR)
+        await page.screenshot({ path: process.env.TEST_SCREEN_DIR + "/coordinate-" + width + ".png" });
+      await search.press("Enter");
+      await hero.getByText(/已锁定机位.*PROBE/).waitFor({ timeout: 6000 });
+      assert.ok(Math.abs(lastProbe!.lat - 39.916527) < 0.000002);
+      assert.ok(Math.abs(lastProbe!.lon - 116.397128) < 0.000002);
+      await checkSelection(lastProbe!);
+      assert.match(await copyBriefing(), /coordinate=wgs84/);
+      const probe = lastProbe!;
+      await days.nth(1).click();
+      await idle();
+      assert.deepEqual([lastProbe!.lat, lastProbe!.lon], [probe.lat, probe.lon]);
+      await search.fill("39.916527,116.397128");
+      await source.selectOption("WGS84");
+      await page.getByRole("button", { name: "扫描周边", exact: true }).click();
+      await idle();
+      assert.deepEqual([lastScan!.origin.lat, lastScan!.origin.lon], [39.916527, 116.397128]);
+      assert.equal(geocodes, 0);
+      await search.fill("成都");
+      await page.locator(".city-search .eva-opt").click({ timeout: 3000 });
+      await idle();
+      assert.equal(lastScan!.origin.name, "成都");
       assert.deepEqual(errors, []);
       await page.close();
     }

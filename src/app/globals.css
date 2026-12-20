@@ -23,8 +23,23 @@ body {
   filter: brightness(0.82) contrast(1.08) saturate(0.92);
 }
 
-.eva-viirs-layer {
-  mix-blend-mode: screen;
+.atlas-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--eu-muted);
+  font-size: 11px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--eu-border-soft);
+}
+
+.atlas-legend a { text-decoration: underline; text-underline-offset: 2px; }
+.atlas-legend i {
+  width: 104px;
+  height: 8px;
+  border: 1px solid var(--eu-border-soft);
+  background: linear-gradient(90deg, #000, #424242, #2154d8, #1fa12a, #b8a625, #fd9650, #fb5a49, #fb998a, #f2f2f2);
 }
 
 .eva-aod-layer {
@@ -105,10 +120,24 @@ body {
 
 /* MAGI Chamfered Chamber */
 .eva-magi-chamber {
+  cursor: pointer;
   clip-path: polygon(0 0, 100% 0, 100% 82%, 88% 100%, 12% 100%, 0 82%);
   border: 2px solid var(--eu-accent);
   padding: 10px 12px 14px;
   transition: transform 0.15s ease;
+}
+
+.eva-magi-chamber[aria-checked="false"] {
+  border-color: var(--eu-border-soft);
+}
+
+.eva-magi-chamber:hover {
+  transform: translateY(-2px);
+}
+
+.eva-magi-chamber:focus-visible {
+  outline: 2px solid var(--eu-ink);
+  outline-offset: -5px;
 }
 
 .eva-magi-chamber[data-vote="APPROVED"] {

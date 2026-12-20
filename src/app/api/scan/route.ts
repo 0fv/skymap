@@ -1,3 +1,4 @@
+import { lightYear } from "@/lib/nightSky";
 import { NextResponse } from "next/server";
 import { buildCalendars, evaluate, recommendable } from "@/lib/forecast";
 import { fetchTerrainHorizon } from "@/lib/horizon";
@@ -52,7 +53,7 @@ async function handleScan(request: Request) {
     fetchSpaceWeather(lat),
   ]);
   const [weather, light, horizons] = await Promise.all([
-    weatherFor(grid, now, settings.includeAifs),
+    weatherFor(grid, now, settings.disabledModels),
     sampleLightPollutionBatch(grid, true),
     Promise.all(grid.map((s) => (s.isWater ? null : fetchTerrainHorizon(s.lat, s.lon)))),
   ]);
@@ -108,7 +109,7 @@ async function handleScan(request: Request) {
       irSourceName,
       irMaxNativeZoom,
       irFrames,
-      viirsDate: "2016-01-01",
+      viirsDate: `${lightYear}-01-01`,
     },
     recommendedTargets: origin.targets,
     spots: sortedSpots,

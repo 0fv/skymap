@@ -102,7 +102,6 @@ export function evaluate(
   const start = Math.max(+astro.nightStart, +now),
     end = +astro.nightEnd;
   const models = nightModels(weather, start, end, twilight.sunset, twilight.sunrise);
-  const [ecmwf, aifs, icon, gfs] = models;
   const mode = recommendedModeForTarget(settings.targetCode) ?? settings.targetMode;
   const durationMode = settings.durationMode ?? "flexible";
   const desiredMinutes = settings.desiredMinutes ?? profiles[defaultProfile(mode)].minutes;
@@ -139,12 +138,11 @@ export function evaluate(
     light: lightPollution,
     hours,
   });
-  const votes = {
-    melchior: ecmwf.magiVote,
-    ...(aifs.referenceOnly ? {} : { aifs: aifs.magiVote }),
-    balthasar: icon.magiVote,
-    casper: gfs.magiVote,
-  };
+  const votes: CandidateSpot["magiVotes"] = {};
+  const nodeKeys = { ecmwf: "melchior", aifs: "aifs", icon: "balthasar", gfs: "casper" } as const;
+  for (const m of models) {
+    if (!m.referenceOnly) votes[nodeKeys[m.model]] = m.magiVote;
+  }
   const modelCount = new Set(hours.flatMap((h) => h.active.map((v) => v.model))).size;
   const validHours = hours.filter((h) => h.cloud);
   const validMs = validHours.reduce((n, h) => n + duration(h), 0);
@@ -204,8 +202,8 @@ export function evaluate(
   const selected = choice ?? preview;
   const selectedSamples = choice?.samples ?? (preview ? [preview] : []);
   const scoreAdvisories = [...new Set(selectedSamples.flatMap((s) => s.hour.quality.advisories))];
-  if (selected && profiles[primary.profile].k[0] && lightPollution.source === "NASA_VIIRS_TILE")
-    scoreAdvisories.push("SQM 来自 VIIRS 2016 图层估算，未经现场校准。预报可信度不含光害误差，建议补充无月实测值。");
+  if (selected && profiles[primary.profile].k[0] && lightPollution.source === "LORENZ_2025")
+    scoreAdvisories.push("SQM 由 Lorenz 2025 天顶亮度模型估算，未经现场校准。预报可信度不含光害误差，建议补充无月实测值。");
   let nextVisibleStart: string | null = null;
   if (!primary.visible.length && !isWater) {
     for (let offset = 1; offset <= 4 - day && !nextVisibleStart; offset++) {
@@ -232,6 +230,7 @@ export function evaluate(
   }
   const limitations = [...problems.keys()].sort((a, b) => problems.get(b)! - problems.get(a)!);
   function limitation(): string {
+    if (!weather.decisionOrder.length) return "所有气象模型已关闭";
     if (plan) return "";
     if (tier === "short") return "可短拍，缺 " + best.shortfallMinutes + " 分钟";
     if (tier === "fair") return `可尝试拍摄，窗口不足 ${DAILY_MIN_SCORE} 分`;

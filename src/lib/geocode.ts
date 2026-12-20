@@ -1,4 +1,5 @@
 import { memoizeAsync } from "./cache";
+import { parseCoordinateInput } from "./coordinates";
 import { haversineKm } from "./utils";
 
 export interface GeocodeResult {
@@ -61,12 +62,9 @@ function buildDisplayName(parts: Array<string | undefined | null>): string {
 }
 
 export function parseCoordinateQuery(q: string): GeocodeResult | null {
-  const match = q.trim().match(/^(-?\d{1,2}(?:\.\d+)?)\s*[,，\s]\s*(-?\d{1,3}(?:\.\d+)?)$/);
-  if (!match) return null;
-  const lat = Number(match[1]);
-  const lon = Number(match[2]);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-  if (Math.abs(lat) > 85 || Math.abs(lon) > 180) return null;
+  const point = parseCoordinateInput(q);
+  if (!point || "error" in point) return null;
+  const { lat, lon } = point;
   const latStr = lat.toFixed(4);
   const lonStr = lon.toFixed(4);
   return {

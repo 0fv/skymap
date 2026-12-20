@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { defaultCoordinateSource, parseCoordinateInput, toWgs84 } from "../src/lib/coordinates";
 import {
   mergeGeocodeResults,
   normalizePlaceName,
@@ -27,6 +28,40 @@ test("parseCoordinateQuery parses comma, Chinese comma, and space separated coor
 
   assert.equal(parseCoordinateQuery("95, 104"), null);
   assert.equal(parseCoordinateQuery("江油"), null);
+});
+
+test("coordinate input preserves precision, accepts map order and distinguishes errors from place names", () => {
+  assert.deepEqual(parseCoordinateInput("116.40337249°，+39.91793075°"), { lat: 39.91793075, lon: 116.40337249 });
+  assert.deepEqual(parseCoordinateInput("−33.86 18.4"), { lat: -33.86, lon: 18.4 });
+  assert.deepEqual(parseCoordinateInput("0,0"), { lat: 0, lon: 0 });
+  assert.deepEqual(parseCoordinateInput("-85,180"), { lat: -85, lon: 180 });
+  for (const query of ["39.91,", "86,116", "0,-181", "1,2,3"]) {
+    const result = parseCoordinateInput(query);
+    assert.ok(result && "error" in result);
+  }
+  assert.equal(parseCoordinateInput("上海"), null);
+  assert.equal(parseCoordinateInput("Paris, France"), null);
+});
+
+test("manual points default to GCJ-02 on the mainland and WGS-84 in nearby regions", () => {
+  for (const [lat, lon] of [[39.9, 116.4], [43.82, 87.62], [18.25, 109.5]]) {
+    assert.equal(defaultCoordinateSource({ lat, lon }), "GCJ02");
+  }
+  for (const [lat, lon] of [[22.3, 114.17], [22.2, 113.55], [25, 121], [37.56, 126.97], [47.9, 106.9], [0, 0]]) {
+    assert.equal(defaultCoordinateSource({ lat, lon }), "WGS84");
+  }
+});
+
+test("GCJ-02 and BD-09 inputs resolve to the same Beijing site while GPS stays unchanged", () => {
+  const gps = { lat: 39.916527, lon: 116.397128 };
+  assert.deepEqual(toWgs84(gps, "WGS84"), gps);
+  for (const point of [
+    toWgs84({ lat: 39.91793075, lon: 116.40337249 }, "GCJ02"),
+    toWgs84({ lat: 39.92426929, lon: 116.40973934 }, "BD09"),
+  ]) {
+    assert.ok(Math.abs(point.lat - gps.lat) < 0.000002);
+    assert.ok(Math.abs(point.lon - gps.lon) < 0.000002);
+  }
 });
 
 test("normalizePlaceName strips Chinese administrative suffixes for matching", () => {

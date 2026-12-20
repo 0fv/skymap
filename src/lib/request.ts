@@ -1,4 +1,5 @@
 import type { SavedSpot, TargetMode } from "./types";
+import { parseDisabledModels } from "./forecastModels";
 import { findCatalogTarget, recommendedModeForTarget } from "./targets";
 import { clamp } from "./utils";
 
@@ -13,6 +14,7 @@ type RawInput = {
   radius?: unknown;
   mode?: unknown;
   includeAifs?: unknown;
+  disabledModels?: unknown;
   targetMode?: unknown;
   targetCode?: unknown;
   durationMode?: unknown;
@@ -61,7 +63,9 @@ function normalizeOptions(raw: RawInput) {
     dayOffset: clamp(Math.trunc(toNum(raw.day, 0)), 0, 4),
     savedSpots: parseSpots(raw.customSpots ?? null),
     settings: {
-      includeAifs: raw.includeAifs !== false && raw.includeAifs !== "false" && raw.includeAifs !== "0" && raw.includeAifs !== 0,
+      disabledModels: parseDisabledModels(
+        raw.disabledModels ?? (["false", "0"].includes(String(raw.includeAifs)) ? "aifs" : ""),
+      ),
       targetMode: recommendedModeForTarget(targetCode) ?? targetMode,
       targetCode,
       durationMode: raw.durationMode === "strict" ? "strict" : "flexible",
@@ -89,6 +93,7 @@ export function readOptions(request: Request) {
     radius: params.get("radius"),
     mode: params.get("mode"),
     includeAifs: params.get("includeAifs"),
+    disabledModels: params.get("disabledModels"),
     targetMode: params.get("targetMode"),
     targetCode: params.get("targetCode"),
     durationMode: params.get("durationMode"),

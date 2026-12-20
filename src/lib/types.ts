@@ -161,9 +161,11 @@ export interface ModelForecast {
 export interface LightPollutionInfo {
   bortle: number | null;
   sqm: number | null;
+  /** VIIRS 2025 ground radiance in nW/cm²/sr, independent of the SQM source. */
   radiance: number | null;
   label: string;
-  source: "NASA_VIIRS_TILE" | "ESTIMATED" | "CALIBRATED";
+  source: "LORENZ_2025" | "ESTIMATED" | "CALIBRATED";
+  /** 8 and 24 km ground radiance maxima, clockwise from north, in nW/cm²/sr. */
   directionGlow?: (number | null)[];
 }
 
@@ -382,12 +384,7 @@ export interface CandidateSpot {
   bestClearStart: string | null;
   bestClearEnd: string | null;
   magiConsensus: MagiVote;
-  magiVotes: {
-    melchior: MagiVote;
-    aifs?: MagiVote;
-    balthasar: MagiVote;
-    casper: MagiVote;
-  };
+  magiVotes: Partial<Record<"melchior" | "aifs" | "balthasar" | "casper", MagiVote>>;
   summary: string;
 }
 

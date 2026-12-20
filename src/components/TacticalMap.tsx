@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CandidateSpot, ScanResponse } from "@/lib/types";
 import { buildTargetSector, buildTerrainRing, buildSightlineTimeline, sightColors } from "@/lib/mapOverlay";
+import { atlasNorth, atlasRoot, atlasSouth, lightYear } from "@/lib/nightSky";
 import { destinationPoint } from "@/lib/utils";
 
 import { layoutMapLabels } from "./mapLabelLayout";
@@ -51,7 +52,7 @@ export function TacticalMap({
     baseDark?: import("leaflet").TileLayer;
     baseTopo?: import("leaflet").TileLayer;
     baseSat?: import("leaflet").TileLayer;
-    viirs?: import("leaflet").TileLayer;
+    atlas?: import("leaflet").TileLayer;
     aod?: import("leaflet").TileLayer.WMS;
     irSat?: import("leaflet").TileLayer;
     sightlinesGroup?: import("leaflet").LayerGroup;
@@ -81,12 +82,13 @@ export function TacticalMap({
   const [focused, setFocused] = useState(false);
   const [ready, setReady] = useState(false);
   const [baseMode, setBaseMode] = useState<"dark" | "topo" | "satellite">("dark");
-  const [showViirs, setShowViirs] = useState(true);
+  const [atlasFailed, setAtlasFailed] = useState(false);
+  const [showAtlas, setShowAtlas] = useState(true);
   const [showAod, setShowAod] = useState(false);
   const [showIrSat, setShowIrSat] = useState(true);
   const [showSightlines, setShowSightlines] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
-  const [viirsOpacity, setViirsOpacity] = useState(0.58);
+  const [atlasOpacity, setAtlasOpacity] = useState(0.58);
   const [aodOpacity, setAodOpacity] = useState(0.55);
   const aodOpacityRef = useRef(aodOpacity);
   aodOpacityRef.current = aodOpacity;
@@ -183,13 +185,25 @@ export function TacticalMap({
         { maxZoom: 18, zIndex: 1, className: "eva-sat-base-layer" },
       );
 
-      const viirs = L.tileLayer(
-        "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png",
-        { maxNativeZoom: 8, maxZoom: 14, opacity: viirsOpacity, zIndex: 10, className: "eva-viirs-layer" },
+      const atlas = L.tileLayer(
+        `${atlasRoot}/image_tiles/tiles${lightYear}/tile_{z}_{x}_{y}.png`,
+        {
+          tileSize: 1024,
+          zoomOffset: -2,
+          minZoom: 2,
+          maxNativeZoom: 8,
+          maxZoom: 18,
+          bounds: [[atlasSouth, -180], [atlasNorth, 180]],
+          opacity: atlasOpacity,
+          zIndex: 10,
+          className: "eva-atlas-layer",
+        },
       );
+      atlas.on("loading", () => setAtlasFailed(false));
+      atlas.on("tileerror", () => setAtlasFailed(true));
 
       baseDark.addTo(mapInstance);
-      viirs.addTo(mapInstance);
+      atlas.addTo(mapInstance);
 
       const gridGroup = L.layerGroup().addTo(mapInstance);
       const sightlinesGroup = L.layerGroup().addTo(mapInstance);
@@ -210,7 +224,7 @@ export function TacticalMap({
         baseDark,
         baseTopo,
         baseSat,
-        viirs,
+        atlas,
         gridGroup,
         sightlinesGroup,
         bearingsGroup: L.layerGroup().addTo(mapInstance),
@@ -338,7 +352,7 @@ export function TacticalMap({
             font-size: 9px;
             white-space: nowrap;
           ">
-            ${escapeText(spot.category)} · B${spot.lightPollution.source === "ESTIMATED" ? "—" : spot.lightPollution.bortle} · ☁${pct(spot.consensusCloud?.total)}
+            ${escapeText(spot.category)} · SQM ${spot.lightPollution.sqm?.toFixed(2) ?? "—"} · ☁${pct(spot.consensusCloud?.total)}
           </div>
         </div>
       `;
@@ -426,7 +440,7 @@ export function TacticalMap({
             font-size: 9px;
             white-space: nowrap;
           ">
-            点选 · B${probedSpot.lightPollution.source === "ESTIMATED" ? "—" : probedSpot.lightPollution.bortle} · ☁${pct(probedSpot.consensusCloud?.total)} · ${probedSpot.elevationM ?? "—"}m
+            点选 · SQM ${probedSpot.lightPollution.sqm?.toFixed(2) ?? "—"} · ☁${pct(probedSpot.consensusCloud?.total)} · ${probedSpot.elevationM ?? "—"}m
           </div>
         </div>
       `;
@@ -683,13 +697,13 @@ export function TacticalMap({
   // Overlay toggles
   useEffect(() => {
     const map = mapRef.current;
-    const { viirs, aod, irSat, sightlinesGroup, gridGroup } = layersRef.current;
+    const { atlas, aod, irSat, sightlinesGroup, gridGroup } = layersRef.current;
     if (!map) return;
 
-    if (viirs) {
-      viirs.setOpacity(viirsOpacity);
-      if (showViirs && !map.hasLayer(viirs)) viirs.addTo(map);
-      if (!showViirs && map.hasLayer(viirs)) map.removeLayer(viirs);
+    if (atlas) {
+      atlas.setOpacity(atlasOpacity);
+      if (showAtlas && !map.hasLayer(atlas)) atlas.addTo(map);
+      if (!showAtlas && map.hasLayer(atlas)) map.removeLayer(atlas);
     }
     if (aod) {
       aod.setOpacity(aodOpacity);
@@ -710,12 +724,12 @@ export function TacticalMap({
   }, [
     ready,
     irReady,
-    showViirs,
+    showAtlas,
     showAod,
     showIrSat,
     showSightlines,
     showGrid,
-    viirsOpacity,
+    atlasOpacity,
     aodOpacity,
     irOpacity,
   ]);
@@ -771,15 +785,15 @@ export function TacticalMap({
           <span style={{ color: "var(--eu-border)" }}>|</span>
           <button
             type="button"
-            onClick={() => setShowViirs((v) => !v)}
+            onClick={() => setShowAtlas((v) => !v)}
             className="px-2 py-0.5 cursor-pointer"
             style={{
-              background: showViirs ? "rgba(240,135,36,0.22)" : "transparent",
-              color: showViirs ? "var(--eu-accent)" : "var(--eu-muted)",
-              border: `1px solid ${showViirs ? "var(--eu-accent)" : "var(--eu-border-soft)"}`,
+              background: showAtlas ? "rgba(240,135,36,0.22)" : "transparent",
+              color: showAtlas ? "var(--eu-accent)" : "var(--eu-muted)",
+              border: `1px solid ${showAtlas ? "var(--eu-accent)" : "var(--eu-border-soft)"}`,
             }}
           >
-            {showViirs ? "●" : "○"} VIIRS 光污染
+            {showAtlas ? "●" : "○"} 天顶光害 {lightYear}
           </button>
           <button
             type="button"
@@ -850,7 +864,7 @@ export function TacticalMap({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-[11px]" style={{ color: "var(--eu-muted)" }}>
-          {showViirs && (
+          {showAtlas && (
             <label className="flex items-center gap-1.5">
               <span>光害</span>
               <input
@@ -858,8 +872,8 @@ export function TacticalMap({
                 min={0.15}
                 max={0.95}
                 step={0.05}
-                value={viirsOpacity}
-                onChange={(e) => setViirsOpacity(parseFloat(e.target.value))}
+                value={atlasOpacity}
+                onChange={(e) => setAtlasOpacity(parseFloat(e.target.value))}
                 className="w-16 accent-[var(--eu-accent)]"
               />
             </label>
@@ -895,6 +909,16 @@ export function TacticalMap({
         </div>
       </div>
 
+      {showAtlas && (
+        <div className="atlas-legend" aria-label="天顶光害图例">
+          <span>暗</span><i aria-hidden="true" /><span>亮</span>
+          <a href={`${atlasRoot}/lp/colors.html`} target="_blank" rel="noreferrer">
+            David Lorenz {lightYear} · 天顶亮度
+          </a>
+          <span>南纬 65° 至北纬 75° · 颜色不代表 Bortle 等级</span>
+          {atlasFailed && <span style={{ color: "var(--eu-accent)" }}>部分光害图块未加载</span>}
+        </div>
+      )}
       {showAod && activeSpot && (
         <AodLegend
           zone={activeSpot.zone}
@@ -915,7 +939,7 @@ export function TacticalMap({
           <span>{activeSpot.status === "unavailable" ? "暂无评分" : activeSpot.target+" · "+activeSpot.scores.total + " 分 · "+activeSpot.observationTag}</span>
           <span>{activeSpot.category}</span>
           <span>
-            光害 B{activeSpot.lightPollution.source === "ESTIMATED" ? "—" : activeSpot.lightPollution.bortle}
+            无月 SQM {activeSpot.lightPollution.sqm?.toFixed(2) ?? "—"}
           </span>
           <span>云量 {pct(activeSpot.consensusCloud?.total)}</span>
           {activeSpot.id === "PROBE" && <span>海拔 {activeSpot.elevationM ?? "—"} m</span>}

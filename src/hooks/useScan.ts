@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CandidateSpot, PlanningOptions, SavedSpot, ScanResponse, SpotForecast, TargetMode } from "@/lib/types";
 import { parseSpots } from "@/lib/request";
+import { defaultCoordinateSource, parseCoordinateInput, toWgs84, type CoordinateSource } from "@/lib/coordinates";
+import { parseDisabledModels, type ModelId } from "@/lib/forecastModels";
 import { haversineKm } from "@/lib/utils";
 
 const key = "terra_astro_saved_spots_v1";
-const aifsKey = "terra_astro_include_aifs_v1";
+const modelsKey = "terra_astro_disabled_models_v1";
 const fallback = { name: "北京（默认）", lat: 39.9042, lon: 116.4074 };
 type City = { name: string; lat: number; lon: number; isWater?: boolean };
 type Geo = City & { displayName: string; id: string | number };
@@ -45,7 +47,7 @@ export function useScan() {
   const [origin, setOrigin] = useState<City>(fallback);
   const [radiusKm, setRadiusKm] = useState(120);
   const [mode, setMode] = useState<ScanResponse["mode"]>("balanced");
-  const [includeAifs, setIncludeAifs] = useState(true);
+  const [disabledModels, setDisabledModels] = useState<ModelId[]>([]);
   const [targetMode, setTargetMode] = useState<TargetMode>("deepsky");
   const [targetCode, setTargetCode] = useState<string | null>(null);
   const [planning, setPlanning] = useState<PlanningOptions>({
@@ -54,7 +56,17 @@ export function useScan() {
   });
   const [dayOffset, setDayOffset] = useState(0);
   const [savedSpots, setSavedSpots] = useState<SavedSpot[]>([]);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setQuery] = useState("");
+  const [sourceOverride, setSourceOverride] = useState<CoordinateSource | null>(null);
+  const input = parseCoordinateInput(searchQuery);
+  const placeQuery = input ? "" : searchQuery.trim();
+  const point = input && "lat" in input ? input : null;
+  const coordinateSource = sourceOverride ?? (point && defaultCoordinateSource(point));
+  const coordinate = point && coordinateSource && toWgs84(point, coordinateSource);
+  const setSearchQuery = useCallback((query: string) => {
+    setQuery(query);
+    if (!query.trim()) setSourceOverride(null);
+  }, []);
   const [searchResults, setResults] = useState<Geo[]>([]);
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -86,14 +98,16 @@ export function useScan() {
     refresh((i) => i + 1);
   }, []);
   const handleSelectCity = useCallback(
-    (city: City) => {
+    (city: City, initial = false) => {
       pin(null);
       setOrigin(city);
-      setSearchQuery("");
-      setResults([]);
+      if (!initial) {
+        setSearchQuery("");
+        setResults([]);
+      }
       runScan();
     },
-    [runScan, pin],
+    [runScan, pin, setSearchQuery],
   );
   const locate = useCallback(
     (initial = false) => {
@@ -111,7 +125,7 @@ export function useScan() {
         } catch {
           /* default city */
         }
-        if (id === locationId.current) handleSelectCity(city);
+        if (id === locationId.current) handleSelectCity(city, initial);
       };
       if (!navigator.geolocation) {
         void fail();
@@ -124,7 +138,7 @@ export function useScan() {
               name: "当前定位",
               lat: +pos.coords.latitude.toFixed(4),
               lon: +pos.coords.longitude.toFixed(4),
-            });
+            }, initial);
         },
         fail,
         { timeout: 4500, maximumAge: 300000 },
@@ -134,7 +148,10 @@ export function useScan() {
   );
   useEffect(() => {
     try {
-      setIncludeAifs(localStorage.getItem(aifsKey) !== "false");
+      const stored = localStorage.getItem(modelsKey);
+      setDisabledModels(parseDisabledModels(
+        stored ?? (localStorage.getItem("terra_astro_include_aifs_v1") === "false" ? "aifs" : ""),
+      ));
       setSavedSpots(parseSpots(localStorage.getItem(key)));
     } catch {
       /* private browsing */
@@ -148,7 +165,7 @@ export function useScan() {
   }, [locate]);
 
   useEffect(() => {
-    const q = searchQuery.trim();
+    const q = placeQuery;
     setResults([]);
     setSearching(false);
     setSearched(false);
@@ -173,7 +190,7 @@ export function useScan() {
       clearTimeout(timer);
       c.abort();
     };
-  }, [searchQuery]);
+  }, [placeQuery]);
   const customSpots = favorites(savedSpots);
   const body = JSON.stringify({
     lat: origin.lat,
@@ -182,7 +199,7 @@ export function useScan() {
     originIsWater: Boolean(origin.isWater),
     radius: radiusKm,
     mode,
-    includeAifs,
+    disabledModels,
     targetMode,
     targetCode,
     ...planning,
@@ -215,7 +232,7 @@ export function useScan() {
         const match =
           focus &&
           next.spots.find(
-            (s) => s.lat.toFixed(4) === focus.lat.toFixed(4) && s.lon.toFixed(4) === focus.lon.toFixed(4),
+            (s) => s.lat === focus.lat && s.lon === focus.lon,
           );
         const extra = focus && !match ? await probeAt(focus.lat, focus.lon, body, next.timestamp, c.signal) : null;
         if (c.signal.aborted) return;
@@ -260,6 +277,22 @@ export function useScan() {
       if (!c.signal.aborted) setProbing(null);
     }
   };
+  const handleCoordinate = (action: "probe" | "scan") => {
+    if (!coordinate) return;
+    const { lat, lon } = coordinate;
+    const site = { lat, lon, name: `${lat.toFixed(5)}, ${lon.toFixed(5)}` };
+    if (action === "scan") return handleSelectCity(site);
+    setSearchQuery("");
+    if (loading || !data) {
+      // The initial location or scan may still be pending when the user presses Enter.
+      if (!ready) setOrigin(site);
+      pin(site);
+      runScan();
+    } else {
+      ++locationId.current;
+      void handleProbePoint(lat, lon);
+    }
+  };
   const isSpotSaved = (spot: City) => savedSpots.some((s) => same(s, spot));
   function save(spot: CandidateSpot, sqm?: number, remove = false) {
     const remaining = savedSpots.filter((s) => !same(s, spot));
@@ -294,11 +327,14 @@ export function useScan() {
     origin,
     radiusKm,
     mode,
-    includeAifs,
-    toggleAifs: () => {
-      setIncludeAifs(!includeAifs);
+    disabledModels,
+    toggleModel: (id: ModelId) => {
+      const next = disabledModels.includes(id)
+        ? disabledModels.filter((m) => m !== id)
+        : [...disabledModels, id];
+      setDisabledModels(next);
       try {
-        localStorage.setItem(aifsKey, String(!includeAifs));
+        localStorage.setItem(modelsKey, next.join(","));
       } catch {
         // Keep the choice for this session when storage is blocked.
       }
@@ -311,9 +347,14 @@ export function useScan() {
     savedSpots,
     searchQuery,
     setSearchQuery,
-    searchResults,
-    searching,
-    searched,
+    coordinate,
+    coordinateError: input && "error" in input ? input.error : null,
+    coordinateSource,
+    setCoordinateSource: setSourceOverride,
+    handleCoordinate,
+    searchResults: placeQuery ? searchResults : [],
+    searching: !!placeQuery && searching,
+    searched: !!placeQuery && searched,
     data,
     selectedSpotId,
     locked,

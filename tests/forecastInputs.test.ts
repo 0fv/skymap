@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { PNG } from "pngjs";
+import { gzipSync } from "node:zlib";
+import { modelIds, type ModelId } from "../src/lib/forecastModels";
+import { readOptions, readOptionsAsync } from "../src/lib/request";
 import { evaluate } from "../src/lib/forecast";
 import { qualityAt, travelDetails } from "../src/lib/forecastQuality";
-import { estimateSqm, sampleLightPollutionBatch } from "../src/lib/lightPollution";
+import { sampleLightPollutionBatch } from "../src/lib/lightPollution";
 import type { LightPollutionInfo } from "../src/lib/types";
 import { HOUR, nightModels, weatherFor, type Weather } from "../src/lib/weather";
 import { fixture } from "./fixture";
@@ -77,9 +79,54 @@ function inputs(
     return Response.json(data);
   });
 }
-async function load(index: number, includeAifs = true) {
-  return (await weatherFor([{ ...site, lat: 39.9 + index / 1000 }], now, includeAifs))[0];
+async function load(index: number, disabledModels: readonly ModelId[] = []) {
+  return (await weatherFor([{ ...site, lat: 39.9 + index / 1000 }], now, disabledModels))[0];
 }
+
+test("model preferences accept GET and POST, including the previous AIFS setting", async () => {
+  const get = (query: string) => readOptions(new Request("http://local/?" + query)).settings.disabledModels;
+  assert.deepEqual(get(""), []);
+  assert.deepEqual(get("includeAifs=false"), ["aifs"]);
+  assert.deepEqual(get("disabledModels=gfs,invalid,icon,gfs"), ["icon", "gfs"]);
+  const { settings } = await readOptionsAsync(new Request("http://local/", {
+    method: "POST",
+    body: JSON.stringify({ disabledModels: ["ecmwf", "icon"], includeAifs: false }),
+  }));
+  assert.deepEqual(settings.disabledModels, ["ecmwf", "icon"]);
+});
+
+test("all 16 model selections isolate rain, wind, votes, GFS visibility and shared forecast caches", async (t) => {
+  const sources = ["ecmwf_ifs025", "ecmwf_aifs025_single", "icon_seamless", "gfs_seamless"];
+  const nodes = ["melchior", "aifs", "balthasar", "casper"] as const;
+  inputs(t, (h, model) => {
+    const i = sources.indexOf(model);
+    h.precipitation_probability.fill(i + 1);
+    h.wind_speed_10m.fill(5 + i);
+    h.wind_speed_80m.fill(7 + i);
+  });
+  for (let mask = 0; mask < 16; mask++) {
+    const disabled = modelIds.filter((_, i) => mask & (1 << i));
+    const enabled = modelIds.filter((id) => !disabled.includes(id));
+    const s = plan(await load(15, disabled));
+    assert.equal(s.decisionModelCount, enabled.length);
+    assert.equal(s.modelCount, enabled.length);
+    assert.equal(s.atmosphere.visibilityKm, enabled.includes("gfs") ? 20 : null);
+    assert.equal(s.atmosphere.precipProbPct, enabled.length ? modelIds.indexOf(enabled.at(-1)!) + 1 : null);
+    assert.equal(s.magiConsensus, enabled.length >= 2 ? "APPROVED" : "CAUTION");
+    assert.equal(Boolean(s.recommendedStart), enabled.length >= 2);
+    if (!enabled.length) {
+      assert.equal(s.forecastConfidence, null);
+      assert.equal(s.scores.total, null);
+      assert.equal(s.consensusCloud, null);
+    }
+    if (enabled.length === 1) assert.equal(s.atmosphere.windSpeed10m, 5 + modelIds.indexOf(enabled[0]));
+    for (const [i, id] of modelIds.entries()) {
+      assert.equal(s[id].referenceOnly, disabled.includes(id));
+      assert.equal(s.magiVotes[nodes[i]], disabled.includes(id) ? undefined : "APPROVED");
+      assert.equal(s[id].summary!.maxPrecipProb, i + 1);
+    }
+  }
+});
 
 test("reference-only AIFS keeps its forecast but cannot veto a clear night or affect travel", async (t) => {
   inputs(t, (h, model) => {
@@ -94,7 +141,7 @@ test("reference-only AIFS keeps its forecast but cannot veto a clear night or af
   assert.equal(enabled.atmosphere.precipProbPct, 95);
   assert.equal(enabled.recommendedStart, null);
 
-  const weather = await load(13, false);
+  const weather = await load(13, ["aifs"]);
   const s = plan(weather);
   assert.equal(s.aifs.referenceOnly, true);
   assert.equal(s.aifs.summary!.coveragePct, 100);
@@ -122,7 +169,7 @@ test("excluding AIFS reweights remaining reports and never fills gaps from the r
     if (model === "icon_seamless") h.cloud_cover.fill(30);
     h.cloud_cover[time.indexOf("2026-12-19T17:00")] = null;
   });
-  const s = plan(await load(14, false));
+  const s = plan(await load(14, ["aifs"]));
   assert.equal(s.consensusCloud!.total, 10);
   assert.ok(s.aifs.summary!.stargazingIndex != null);
   const gap = s.timeline.find((h) => h.start === "2026-12-19T17:00:00.000Z")!;
@@ -285,26 +332,31 @@ test("the M81 fallback keeps the original quality weights but discloses missing 
   assert.match(fallback.scoreAdvisories.join(""), /AOD 缺报/);
 });
 
-test("satellite SQM varies continuously across former cutoffs and measured values take precedence", async (t) => {
-  for (const boundary of [4, 12, 26, 48, 78, 115, 158, 205]) {
-    const difference = estimateSqm(boundary - 0.1) - estimateSqm(boundary);
-    assert.ok(difference > 0 && difference < 0.01);
-  }
-  assert.equal(estimateSqm(37), 20.95);
-  assert.equal(estimateSqm(63), 20.15);
-  for (let i = 1; i <= 255; i++) assert.ok(estimateSqm(i) <= estimateSqm(i - 1));
+test("2025 zenith brightness affects dark-sky scores, not weather confidence or planetary scores", async (t) => {
   inputs(t, () => {});
   const w = await load(9);
-  const tile = new PNG({ width: 256, height: 256 });
-  tile.data.fill(Buffer.from([48, 48, 48, 255]));
-  const bytes = new Uint8Array(PNG.sync.write(tile));
-  t.mock.method(globalThis, "fetch", async () => new Response(bytes));
-  const [satellite, measured] = await sampleLightPollutionBatch([site, { ...site, sqm: 21.73 }]);
-  assert.equal(satellite.source, "NASA_VIIRS_TILE");
-  assert.ok(Math.abs(satellite.sqm! - estimateSqm(48)) < 1e-8);
+  const raw = Buffer.alloc(360001);
+  raw.set([3, 16]); // Constant code 400 across the whole tile.
+  const bytes = new Uint8Array(gzipSync(raw));
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    calls.push(url);
+    return new Response(bytes);
+  });
+  const [atlas, measured] = await sampleLightPollutionBatch([site, { ...site, sqm: 21.73 }]);
+  assert.deepEqual(calls, ["https://djlorenz.github.io/astronomy/binary_tiles/2025/binary_tile_60_21.dat.gz"]);
+  assert.equal(atlas.source, "LORENZ_2025");
+  assert.ok(Math.abs(atlas.sqm! - (22 - 2.5 * Math.log10(1 + Math.expm1(7.8) / 39))) < 1e-8);
   assert.equal(measured.sqm, 21.73);
   assert.equal(measured.source, "CALIBRATED");
-  assert.match(plan(w, "M44", satellite).scoreAdvisories.join(""), /VIIRS.*未经现场校准/);
-  assert.doesNotMatch(plan(w, "M44", measured).scoreAdvisories.join(""), /VIIRS/);
-  assert.doesNotMatch(plan(w, "JUPITER", satellite).scoreAdvisories.join(""), /VIIRS/);
+  const city = plan(w, "M44", atlas);
+  const darkSky = plan(w, "M44", measured);
+  assert.ok(city.scores.total! < darkSky.scores.total!);
+  assert.ok(city.potential!.ceiling < darkSky.potential!.ceiling);
+  assert.equal(city.forecastConfidence, darkSky.forecastConfidence);
+  assert.match(city.scoreAdvisories.join(""), /Lorenz 2025.*未经现场校准/);
+  assert.doesNotMatch(darkSky.scoreAdvisories.join(""), /Lorenz/);
+  const jupiter = plan(w, "JUPITER", atlas);
+  assert.doesNotMatch(jupiter.scoreAdvisories.join(""), /Lorenz/);
+  assert.equal(jupiter.scores.total, plan(w, "JUPITER", measured).scores.total);
 });

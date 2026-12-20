@@ -1,10 +1,12 @@
 import { localRange, localTime, slotTime } from "@/lib/localTime";
 import { DAILY_MIN_SCORE, tripDescription } from "@/lib/recommendation";
+import { modelIds, modelLabel, type ModelId } from "@/lib/forecastModels";
+import { modelWeights } from "@/lib/scoring";
 import { ForecastTrust } from "./ForecastTrust";
 import { useState } from "react";
 import type { CandidateSpot, TimelineSlot } from "@/lib/types";
 
-type ModelView = "consensus" | "ecmwf" | "aifs" | "icon" | "gfs";
+type ModelView = "consensus" | ModelId;
 
 export function pct(v?: number | null) {
   return v == null ? "—" : Math.round(v) + "%";
@@ -16,7 +18,7 @@ export function num(v: number | null | undefined, digits = 1) {
 export function lightLabel(s: CandidateSpot) {
   const l = s.lightPollution;
   if (l.source === "ESTIMATED") return "光害未知 · 暗空目标需补充实测 SQM";
-  const value = l.source === "CALIBRATED" ? "用户实测 SQM " + l.sqm : "VIIRS 2016 估算 SQM " + num(l.sqm);
+  const value = l.source === "CALIBRATED" ? "用户实测 SQM " + l.sqm : "Lorenz 2025 估算 SQM " + num(l.sqm, 2);
   return value + " · 约 B" + l.bortle;
 }
 
@@ -156,59 +158,24 @@ export function NightPlan({
   const good = !!s.recommendedStart;
   const gap = s.windows[0]?.shortfallMinutes ?? 0;
 
+  const participants = modelIds.filter((id) => !s[id].referenceOnly);
   const modelCols = [
-    {
-      key: "ecmwf" as const,
-      label: "ECMWF IFS",
-      available: s.ecmwf.available,
-      index: s.ecmwf.summary?.stargazingIndex ?? null,
-      cloud: s.ecmwf.nightAvgCloud?.total ?? null,
-      precip: s.ecmwf.summary?.maxPrecipProb ?? null,
-      clearH: s.ecmwf.summary?.clearHours ?? 0,
-      trans: s.ecmwf.summary?.transparencyIndex ?? null,
-      seeing: s.ecmwf.summary?.seeingIndex ?? null,
-      shared: s.ecmwf.summary?.sharedFields ?? [],
-      missingPrecipHours: s.ecmwf.summary?.missingPrecipHours ?? 0,
-    },
-    {
-      key: "aifs" as const,
-      label: s.aifs.referenceOnly ? "AIFS（仅供参考）" : "EC AIFS (AI)",
-      available: s.aifs.available,
-      index: s.aifs.summary?.stargazingIndex ?? null,
-      cloud: s.aifs.nightAvgCloud?.total ?? null,
-      precip: s.aifs.summary?.maxPrecipProb ?? null,
-      clearH: s.aifs.summary?.clearHours ?? 0,
-      trans: s.aifs.summary?.transparencyIndex ?? null,
-      seeing: s.aifs.summary?.seeingIndex ?? null,
-      shared: s.aifs.summary?.sharedFields ?? [],
-      missingPrecipHours: s.aifs.summary?.missingPrecipHours ?? 0,
-    },
-    {
-      key: "icon" as const,
-      label: "ICON",
-      available: s.icon.available,
-      index: s.icon.summary?.stargazingIndex ?? null,
-      cloud: s.icon.nightAvgCloud?.total ?? null,
-      precip: s.icon.summary?.maxPrecipProb ?? null,
-      clearH: s.icon.summary?.clearHours ?? 0,
-      trans: s.icon.summary?.transparencyIndex ?? null,
-      seeing: s.icon.summary?.seeingIndex ?? null,
-      shared: s.icon.summary?.sharedFields ?? [],
-      missingPrecipHours: s.icon.summary?.missingPrecipHours ?? 0,
-    },
-    {
-      key: "gfs" as const,
-      label: "GFS",
-      available: s.gfs.available,
-      index: s.gfs.summary?.stargazingIndex ?? null,
-      cloud: s.gfs.nightAvgCloud?.total ?? null,
-      precip: s.gfs.summary?.maxPrecipProb ?? null,
-      clearH: s.gfs.summary?.clearHours ?? 0,
-      trans: s.gfs.summary?.transparencyIndex ?? null,
-      seeing: s.gfs.summary?.seeingIndex ?? null,
-      shared: s.gfs.summary?.sharedFields ?? [],
-      missingPrecipHours: s.gfs.summary?.missingPrecipHours ?? 0,
-    },
+    ...modelIds.map((key) => {
+      const m = s[key];
+      return {
+        key,
+        label: modelLabel(m, key === "ecmwf" ? "ECMWF IFS" : undefined),
+        available: m.available,
+        index: m.summary?.stargazingIndex ?? null,
+        cloud: m.nightAvgCloud?.total ?? null,
+        precip: m.summary?.maxPrecipProb ?? null,
+        clearH: m.summary?.clearHours ?? 0,
+        trans: m.summary?.transparencyIndex ?? null,
+        seeing: m.summary?.seeingIndex ?? null,
+        shared: m.summary?.sharedFields ?? [],
+        missingPrecipHours: m.summary?.missingPrecipHours ?? 0,
+      };
+    }),
     {
       key: "consensus" as const,
       label: "MAGI 综合",
@@ -415,16 +382,15 @@ export function NightPlan({
         </strong>
         <div className="flex flex-wrap items-center gap-2">
           <span className="eva-card-note">
-            可用模型 {s.modelCount}/{s.decisionModelCount} · 逐时一致度 {pct(s.modelAgreementPct)}
+            {s.decisionModelCount
+              ? `可用模型 ${s.modelCount}/${s.decisionModelCount} · 逐时一致度 ${pct(s.modelAgreementPct)}`
+              : "所有气象模型已关闭"}
           </span>
           <div className="eva-seg" role="group" aria-label="气象模型视角">
             {(
               [
                 { id: "consensus", label: "MAGI综合" },
-                { id: "ecmwf", label: "ECMWF" },
-                { id: "aifs", label: s.aifs.referenceOnly ? "AIFS（参考）" : "AIFS(AI)" },
-                { id: "icon", label: "ICON" },
-                { id: "gfs", label: "GFS" },
+                ...modelIds.map((id) => ({ id, label: modelLabel(s[id]) })),
               ] as const
             ).map((opt) => (
               <button
@@ -597,11 +563,12 @@ export function NightPlan({
             </tbody>
           </table>
           <p className="text-[11px] mt-1 mb-0" style={{ color: "var(--eu-muted)" }}>
-            * 综合云量按有效模型的相对权重计算。
-            {s.aifs.referenceOnly
-              ? "IFS、ICON、GFS 为 32∶24∶16，AIFS 仅供参考。"
-              : "IFS、AIFS、ICON、GFS 为 32∶28∶24∶16。"}
-            各模型独立计算天气和晴窗，降水缺报会中断晴窗。透明度可使用 GFS 能见度及共享空气质量数据。
+            * {participants.length
+              ? "综合云量按有效模型的相对权重计算（" +
+                participants.map((id) => id.toUpperCase() + " " + Math.round(modelWeights[id] * 100)).join("、") + "）。"
+              : "所有模型仅供参考，综合决策已暂停。"}
+            各模型独立计算天气和晴窗，降水缺报会中断晴窗。
+            {s.gfs.referenceOnly ? "GFS 能见度仅在自身预报中使用。" : "透明度可使用 GFS 能见度及共享空气质量数据。"}
             {modelCols.map(
               (col) =>
                 col.shared.length > 0 && (

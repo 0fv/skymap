@@ -1,8 +1,9 @@
 import {memoizeAsync} from "./cache";
 import type { SavedSpot } from "./types";
 import { elevationsFor } from "./weather";
+import { skyQuality } from "./nightSky";
 import { sampleLightPollutionBatch } from "./lightPollution";
-import { destinationPoint, haversineKm, round1 } from "./utils";
+import { destinationPoint, haversineKm } from "./utils";
 
 export interface RealSpotCandidate {
   sqm?: number;
@@ -332,11 +333,8 @@ async function reverseGeocodePlace(
  * Intelligent 3-tier real-world candidate spot discovery:
  * - P-00: Origin
  * - Tier 1: Curated verified stargazing & dark-sky spots inside radiusKm
- * - Tier 2: Dual-mirror OpenStreetMap POIs (observatories, passes, viewpoints, campsites, peaks),
- *           pre-screened by NASA VIIRS radiance so we pick the DARKEST real POIs!
- * - Tier 3 (only if < 7 real spots found): VIIRS Dark-Corridor Guided sampling —
- *           scans 24 polar directions against NASA VIIRS first to find the ACTUAL darkest
- *           land corridors around the city, then reverse-geocodes their real district/town names.
+ * - Tier 2: Rank curated and OSM sites using the same moonless SQM as the forecast.
+ * - Tier 3: Reverse-geocode the darkest of 24 probes when real sites are sparse.
  */
 export async function discoverRealCandidateSpots(
   originName: string,
@@ -361,8 +359,8 @@ export async function discoverRealCandidateSpots(
       sector: "SEC-00",
       bearing: "CENTER",
       distanceKm: 0,
-      lat: round1(lat * 1000) / 1000,
-      lon: round1(lon * 1000) / 1000,
+      lat,
+      lon,
     },
   ];
 
@@ -433,7 +431,7 @@ export async function discoverRealCandidateSpots(
     : [[], null] as const;
   const ranked = pool.map((s, i) => {
     const light = lights[i];
-    const darkness = light?.bortle != null ? (5 - light.bortle) / 4 : 0;
+    const darkness = light?.sqm != null ? 2 * skyQuality(light.sqm) - 1 : 0;
     const height = Math.min(1, Math.max(0, heights?.[i] ?? 0) / 3000);
     const quality = darkness * (mode === "darksky" ? 48 : 24) + height * 12
       - s.dist / radiusKm * (mode === "nearby" ? 42 : mode === "darksky" ? 3 : 14)
@@ -470,8 +468,6 @@ export async function discoverRealCandidateSpots(
     });
   }
 
-  // Tier 3: ONLY if we still have fewer than 7 real spots, run VIIRS Dark-Corridor Pre-Screening
-  // across 24 polar probes to find the genuinely darkest land corridors (avoiding bright cities & ocean!)
   if (selected.length < 7) {
     const polarProbes: Array<{ lat: number; lon: number; dist: number; brng: string }> = [];
     for (const frac of [0.55, 0.88]) {
@@ -487,19 +483,13 @@ export async function discoverRealCandidateSpots(
       }
     }
 
-    const viirsScores = await sampleLightPollutionBatch(
-      polarProbes.map((p) => ({
-        lat: p.lat,
-        lon: p.lon,
-        distanceKm: p.dist,
-        elevationM: 100,
-      }))
-    );
-
-    // Sort by darkest VIIRS radiance first!
+    const probeLights = await sampleLightPollutionBatch(polarProbes);
     const darkestProbes = polarProbes
-      .flatMap((p,i)=>viirsScores[i].radiance==null?[]:[{...p,radiance:viirsScores[i].radiance!,bortle:viirsScores[i].bortle}])
-      .sort((a, b) => a.radiance - b.radiance);
+      .flatMap((p, i) => {
+        const sqm = probeLights[i].sqm;
+        return sqm == null ? [] : [{ ...p, sqm }];
+      })
+      .sort((a, b) => b.sqm - a.sqm);
 
     const toGeocode: typeof darkestProbes = [];
     for (const p of darkestProbes) {
@@ -527,8 +517,8 @@ export async function discoverRealCandidateSpots(
       selected.push({
         id: `P-${String(selected.length).padStart(2, "0")}`,
         name: `${item.geo.name} (暗夜走廊)`,
-        category: "VIIRS 暗夜带",
-        accessNote: `卫星光害初筛 Bortle ${item.bortle} 低光害区域 · 距基准点 ${item.dist}km`,
+        category: "暗夜候选区",
+        accessNote: `Lorenz 2025 初筛 · 估算 SQM ${item.sqm.toFixed(2)} · 距基准点 ${item.dist}km`,
         source: "GEO_FILL",
         sector: `DARK-${item.brng}`,
         bearing: item.brng,

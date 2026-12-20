@@ -78,7 +78,7 @@ test("computeTargetPlan works end-to-end for newly imported OpenNGC targets", ()
       bortle: 4,
       sqm: 21.2,
       radiance: 1.5,
-      source: "NASA_VIIRS_TILE",
+      source: "LORENZ_2025",
       label: "乡村",
     },
   });

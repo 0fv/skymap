@@ -2,6 +2,7 @@ import type { HourlyPoint, ModelForecast, CloudLayers, ModelTiming } from "./typ
 import { memoizeAsync } from "./cache";
 import { round1 } from "./utils";
 import { modelWeights, voteForModel } from "./scoring";
+import { fallbackOrder, modelIds as models } from "./forecastModels";
 
 type Model = ModelForecast["model"];
 type Data = { time: string[]; [key: string]: (number | null)[] | string[] };
@@ -16,7 +17,6 @@ const sources = {
   icon: ["icon_seamless", withUpperAir, "BALTHASAR-2", "DWD ICON SEAMLESS"],
   gfs: ["gfs_seamless", extended, "CASPER-3", "NOAA GFS SEAMLESS"],
 } as const;
-export const models = Object.keys(sources) as Model[];
 type Batch = { rows: Raw[]; fetched: number; publication: Publication | null };
 type Publication = { run: number; published: number; interval: number };
 // Seamless forecasts blend grids. These two metadata feeds describe their global components.
@@ -221,9 +221,9 @@ export function validReport(p: HourlyPoint | undefined, timing: ModelTiming):
   return timing.freshness !== "stale" && p?.cloudTotal != null && p.precipProb != null;
 }
 
-export async function weatherFor(coords: { lat: number; lon: number }[], now: Date, includeAifs = true) {
+export async function weatherFor(coords: { lat: number; lon: number }[], now: Date, disabledModels: readonly Model[] = []) {
   // Keep all four series for comparison. Only these indices feed the merged forecast and decisions.
-  const decisionOrder = [2, 0, 1, 3].filter((i) => includeAifs || models[i] !== "aifs");
+  const decisionOrder = fallbackOrder.filter((id) => !disabledModels.includes(id)).map((id) => models.indexOf(id));
   const location =
     "latitude=" +
     coords.map((p) => p.lat.toFixed(4)).join(",") +

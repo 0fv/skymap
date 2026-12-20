@@ -1,4 +1,5 @@
 import { MapPin } from "lucide-react";
+import { modelIds, modelLabel } from "@/lib/forecastModels";
 import { pct } from "./NightPlan";
 import { tripLabels } from "@/lib/recommendation";
 import type { CandidateSpot, ScanResponse, MagiVote } from "@/lib/types";
@@ -55,11 +56,10 @@ export function SpotRanking({
             <th className="px-3 py-2">排名/编号</th>
             <th className="px-3 py-2">真实观测点与车程</th>
             <th className="px-3 py-2">目标 / 拍摄质量</th>
-            <th className="px-3 py-2">EC云量</th>
-            <th className="px-3 py-2">{selectedSpot.aifs.referenceOnly ? "AIFS（参考）" : "AIFS(AI)"}</th>
-            <th className="px-3 py-2">ICON云量</th>
-            <th className="px-3 py-2">GFS云量</th>
-            <th className="px-3 py-2">光害</th>
+            {modelIds.map((id) => (
+              <th key={id} className="px-3 py-2">{modelLabel(selectedSpot[id])}云量</th>
+            ))}
+            <th className="px-3 py-2">无月 SQM</th>
             <th className="px-3 py-2">海拔</th>
             <th className="px-3 py-2">MAGI决议</th>
           </tr>
@@ -144,19 +144,19 @@ export function SpotRanking({
                     </span>
                   </span>
                 </td>
-                <td className="px-3 py-2">{pct(spot.ecmwf.nightAvgCloud?.total)}</td>
-                <td className="px-3 py-2">{pct(spot.aifs.nightAvgCloud?.total)}</td>
-                <td className="px-3 py-2">{pct(spot.icon.nightAvgCloud?.total)}</td>
-                <td className="px-3 py-2">{pct(spot.gfs.nightAvgCloud?.total)}</td>
+                {modelIds.map((id) => (
+                  <td key={id} className="px-3 py-2">{pct(spot[id].nightAvgCloud?.total)}</td>
+                ))}
                 <td className="px-3 py-2 whitespace-nowrap">
-                  {spot.lightPollution.source === "ESTIMATED" ? "—" : "约 B" + spot.lightPollution.bortle}
+                  {spot.lightPollution.sqm == null ? "—" :
+                    (spot.lightPollution.source === "CALIBRATED" ? "实测 " : "≈ ") + spot.lightPollution.sqm.toFixed(2)}
                 </td>
                 <td className="px-3 py-2 whitespace-nowrap">{spot.elevationM ?? "—"}m</td>
                 <td
                   className="px-3 py-2 font-bold whitespace-nowrap"
                   style={{ color: voteColor(spot.magiConsensus) }}
                 >
-                  {voteLabelCn(spot.magiConsensus)}
+                  {spot.decisionModelCount ? voteLabelCn(spot.magiConsensus) : "决策已暂停"}
                 </td>
               </tr>
             );

@@ -36,6 +36,8 @@ import { TacticalMap } from "@/components/TacticalMap";
 import type { CandidateSpot, MagiVote } from "@/lib/types";
 import { recommendedModeForTarget } from "@/lib/targets";
 
+import { modelIds, modelNames } from "@/lib/forecastModels";
+import { amapMarker, type CoordinateSource } from "@/lib/coordinates";
 import { useScan } from "@/hooks/useScan";
 import { NightPlan, SkyDetails, num, pct, lightLabel, travelLabel } from "./NightPlan";
 import { eventTime, localRange } from "@/lib/localTime";
@@ -108,14 +110,19 @@ export function AstroDashboard() {
     origin,
     radiusKm,
     mode,
-    includeAifs,
-    toggleAifs,
+    disabledModels,
+    toggleModel,
     targetMode,
     targetCode,
     planning, setPlanning,
     savedSpots,
     searchQuery,
     setSearchQuery,
+    coordinate,
+    coordinateError,
+    coordinateSource,
+    setCoordinateSource,
+    handleCoordinate,
     searchResults,
     searching,
     searched,
@@ -148,6 +155,9 @@ export function AstroDashboard() {
     return data.spots.find((s) => s.id === selectedSpotId) ?? data.spots[0] ?? null;
   }, [data, selectedSpotId, probedSpot]);
 
+  const updatingModels = selectedSpot && modelIds.some(
+    (id) => selectedSpot[id].referenceOnly !== disabledModels.includes(id),
+  );
   const copiedBrief = copiedSpot === selectedSpot;
   useEffect(() => {
     if (!copiedSpot) return;
@@ -161,6 +171,10 @@ export function AstroDashboard() {
     const nightMeta = spot.fiveNights[data.dayOffset];
     const clearTxt = localRange(spot.zone, spot.bestClearStart, spot.bestClearEnd);
     const modeLabel = targetModes.find((m) => m.id === data.targetMode)?.label;
+    const excluded = modelIds.filter((id) => spot[id].referenceOnly).map((id) => id.toUpperCase());
+    const modelSummary = spot.decisionModelCount
+      ? `可用模型 ${spot.modelCount}/${spot.decisionModelCount}${excluded.length ? "（" + excluded.join("、") + " 仅供参考）" : ""}`
+      : "所有气象模型已关闭";
     const text = [
       `【FULLOFCLOUDS MAGI 观星简报】${nightMeta.dateLabel} · ${modeLabel} · ${spot.zone}`,
       `观测点 ${spot.name} · ${spot.status === "unavailable" ? "暂无评分" : spot.scores.total + "/100"} · ${spot.observationTag}`,
@@ -168,7 +182,7 @@ export function AstroDashboard() {
         ? [`机位潜力达成率 ${spot.potential.attainmentPct}% · 理论上限 ${spot.potential.ceiling} 分`]
         : []),
       `${spot.target} · ${spot.profile} · 可信度 ${spot.forecastConfidence ?? "—"}/100 · 最长连续 ${spot.longestMinutes} 分钟 · 准备 ${spot.setupMinutes} 分钟`,
-      `晴窗 ${clearTxt} · 云量 ${pct(spot.consensusCloud?.total)} · 可用模型 ${spot.modelCount}/${spot.decisionModelCount}${spot.aifs.referenceOnly ? "（AIFS 仅供参考）" : ""}`,
+      `晴窗 ${clearTxt} · 云量 ${pct(spot.consensusCloud?.total)} · ${modelSummary}`,
       `${lightLabel(spot)} · 月照 ${spot.moon.illuminationPct}%`,
       `月出 ${eventTime(spot.zone, spot.moon.moonrise)} · 月落 ${eventTime(spot.zone, spot.moon.moonset)}`,
       spot.recommendedStart
@@ -181,7 +195,7 @@ export function AstroDashboard() {
       ...spot.scoreAdvisories,
       spot.horizonDeg ? "观测时段已计入地形遮挡估算" : "地形未核验，请确认目标方向视野",
       `海拔 ${spot.elevationM ?? "—"}m · 高空急流 ${spot.atmosphere.jetStreamKmh ?? "—"}km/h · Kp ${data.spaceWeather.available ? data.spaceWeather.kp : "—"}`,
-      `高德地图 https://uri.amap.com/marker?position=${spot.lon},${spot.lat}&name=${encodeURIComponent(spot.name)}`,
+      `高德地图 ${amapMarker(spot, spot.name)}`,
     ].join("\n");
     try {
       await navigator.clipboard.writeText(text);
@@ -250,7 +264,7 @@ export function AstroDashboard() {
 
           {/* Location Search + GPS */}
           <div className="city-search relative flex items-center gap-2 flex-1 max-w-md min-w-[240px]">
-            <div className="relative flex-1">
+            <div className="relative flex-1 min-w-0">
               <Search
                 className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                 style={{ color: "var(--eu-accent)" }}
@@ -260,7 +274,11 @@ export function AstroDashboard() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && searchResults.length > 0) {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === "Enter" && coordinate) {
+                    e.preventDefault();
+                    handleCoordinate("probe");
+                  } else if (e.key === "Enter" && searchResults.length > 0) {
                     e.preventDefault();
                     const top = searchResults[0];
                     handleSelectCity({ name: top.name, lat: top.lat, lon: top.lon });
@@ -269,10 +287,12 @@ export function AstroDashboard() {
                   }
                 }}
                 aria-label="搜索观测地"
-                placeholder="搜索城市"
+                placeholder={probingCoord ? "正在探测坐标…" : "搜索城市或输入纬度, 经度"}
+                enterKeyHint="search"
+                autoComplete="off"
                 className="eva-input"
               />
-              {(searchResults.length > 0 || searching || (searched && searchQuery.trim().length > 0)) && (
+              {(coordinate || coordinateError || searching || searched) && (
                 <div
                   className="absolute left-0 right-0 top-full mt-1 z-[1100] max-h-60 overflow-y-auto"
                   style={{
@@ -281,6 +301,39 @@ export function AstroDashboard() {
                     boxShadow: "0 12px 30px rgba(0,0,0,0.85)",
                   }}
                 >
+                  {coordinateError && (
+                    <div role="status" className="px-3 py-2 text-xs" style={{ color: "var(--eu-accent)" }}>
+                      {coordinateError}
+                    </div>
+                  )}
+                  {coordinate && coordinateSource && (
+                    <div className="p-2.5 space-y-2 text-xs">
+                      <label className="flex flex-wrap items-center gap-2">
+                        坐标来源
+                        <select
+                          className="min-w-0 flex-1 px-1 py-1"
+                          style={{ background: "var(--eu-bg)", border: "1px solid var(--eu-border)" }}
+                          value={coordinateSource}
+                          onChange={(e) => setCoordinateSource(e.target.value as CoordinateSource)}
+                        >
+                          <option value="GCJ02">高德 / 腾讯 · GCJ-02</option>
+                          <option value="BD09">百度 · BD-09</option>
+                          <option value="WGS84">GPS · WGS-84</option>
+                        </select>
+                      </label>
+                      <div aria-live="polite" style={{ color: "var(--eu-mint)" }}>
+                        WGS-84 · {coordinate.lat.toFixed(6)}°, {coordinate.lon.toFixed(6)}°
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" className="eva-btn eva-btn-solid flex-1" onClick={() => handleCoordinate("probe")}>
+                          探测此点 ↵
+                        </button>
+                        <button type="button" className="eva-btn flex-1" onClick={() => handleCoordinate("scan")}>
+                          扫描周边
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {searching && (
                     <div
                       className="px-3 py-2 text-xs"
@@ -456,21 +509,6 @@ export function AstroDashboard() {
 
             <button
               type="button"
-              role="switch"
-              aria-label="AIFS AI 参与决策"
-              aria-checked={includeAifs}
-              title="关闭后，AIFS 预报仅供对照，不影响评分、推荐和出行建议"
-              onClick={toggleAifs}
-              className="eva-btn"
-              data-active={includeAifs}
-              data-tone="mint"
-            >
-              {includeAifs ? <ToggleRight size={18} /> : <ToggleLeft size={18} />}
-              AIFS AI · {includeAifs ? "参与决策" : "仅供参考"}
-            </button>
-
-            <button
-              type="button"
               disabled={loading}
               onClick={() => runScan()}
               className="eva-btn eva-btn-solid"
@@ -482,13 +520,13 @@ export function AstroDashboard() {
         </div>
 
         {/* LOADING PROGRESS BAR */}
-        {loading && (
+        {loading && !updatingModels && (
           <div className="px-4 py-3" style={{ background: "var(--eu-surface-2)" }}>
             <EvaProgress
               indeterminate
               tone="amber"
               size="md"
-              label={`MAGI 并发采集遥测中 // ECMWF IFS / AIFS + DWD ICON + NOAA GFS + NASA VIIRS + 地形海拔 (${origin.name} ${radiusKm}km 周边机位)...`}
+              label={`MAGI 并发采集遥测中 // ECMWF IFS / AIFS + DWD ICON + NOAA GFS + Lorenz 2025 / VIIRS + 地形海拔 (${origin.name} ${radiusKm}km 周边机位)...`}
             />
           </div>
         )}
@@ -522,23 +560,25 @@ export function AstroDashboard() {
           <main
             className="px-3 py-3 sm:px-5 sm:py-4 w-full max-w-[1680px] mx-auto space-y-4"
             aria-busy={loading}
-            inert={loading}
           >
-            <ForecastCalendar
-              data={data}
-              lockedSpot={locked ? selectedSpot : null}
-              savedCount={savedSpots.length}
-              onDay={(day) => {
-                setDayOffset(day);
-                runScan();
-              }}
-            />
+            <div inert={loading}>
+              <ForecastCalendar
+                data={data}
+                lockedSpot={locked ? selectedSpot : null}
+                savedCount={savedSpots.length}
+                onDay={(day) => {
+                  setDayOffset(day);
+                  runScan();
+                }}
+              />
+            </div>
             <section className="eva-hero" aria-label="机位与 MAGI 评估">
               <div
                 className={selectedSpot.magiConsensus === "ABORT" ? "eva-hazard-bar-alert" : "eva-hazard-bar"}
               />
               <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-center">
                 <div
+                  inert={loading}
                   className="lg:col-span-7 space-y-3 min-w-0"
                   style={{ fontFamily: "var(--eva-mono), monospace" }}
                 >
@@ -607,7 +647,7 @@ export function AstroDashboard() {
                   </div>
                   <dl className="eva-meta">
                     <div>
-                      <dt>坐标</dt>
+                      <dt>坐标 · WGS-84</dt>
                       <dd>
                         {selectedSpot.lat.toFixed(4)}°, {selectedSpot.lon.toFixed(4)}°
                       </dd>
@@ -622,7 +662,7 @@ export function AstroDashboard() {
                     </div>
                     <div>
                       <dt>可用模型</dt>
-                      <dd>{selectedSpot.modelCount}/{selectedSpot.decisionModelCount}</dd>
+                      <dd>{selectedSpot.decisionModelCount ? `${selectedSpot.modelCount}/${selectedSpot.decisionModelCount}` : "全关"}</dd>
                     </div>
                   </dl>
 
@@ -652,9 +692,7 @@ export function AstroDashboard() {
                       {copiedBrief ? "已复制战报" : "复制选中点简报"}
                     </button>
                     <a
-                      href={`https://uri.amap.com/marker?position=${selectedSpot.lon},${selectedSpot.lat}&name=${encodeURIComponent(
-                        `观测点 ${selectedSpot.name}`,
-                      )}`}
+                      href={amapMarker(selectedSpot, `观测点 ${selectedSpot.name}`)}
                       target="_blank"
                       rel="noreferrer"
                       className="eva-btn"
@@ -672,54 +710,74 @@ export function AstroDashboard() {
                   </div>
                 </div>
 
-                {/* MAGI 4-Node Consensus Chambers (ECMWF / AIFS AI / ICON / GFS) */}
                 <div className="lg:col-span-5 min-w-0">
                   <div className="eva-caption">
                     <span className="eva-card-title">MAGI 整晚天气 // {selectedSpot.id}</span>
-                    <span className="font-bold" style={{ color: voteColor(selectedSpot.magiConsensus) }}>
-                      综合 {voteLabelCn(selectedSpot.magiConsensus)}
+                    <span className="font-bold" aria-live="polite" style={{ color: voteColor(selectedSpot.magiConsensus) }}>
+                      {updatingModels ? "重新计算中…" : selectedSpot.decisionModelCount
+                        ? "综合 " + voteLabelCn(selectedSpot.magiConsensus)
+                        : "决策已暂停"}
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {[selectedSpot.ecmwf, selectedSpot.aifs, selectedSpot.icon, selectedSpot.gfs].map((m) => (
-                      <div
-                        key={m.model}
-                        className="eva-magi-chamber"
-                        data-vote={m.referenceOnly ? undefined : m.magiVote}
-                        style={{
-                          fontFamily: "var(--eva-mono), monospace",
-                          color: m.referenceOnly ? "var(--eu-muted)" : voteColor(m.magiVote),
-                          borderColor: m.referenceOnly ? "var(--eu-border-soft)" : undefined,
-                        }}
-                      >
-                        <div className="text-[10px] tracking-wider" style={{ color: "var(--eu-muted)" }}>
-                          {m.magiNode}
-                        </div>
-                        <div className="text-xs font-bold truncate" style={{ color: "var(--eu-ink)" }}>
-                          {m.model === "aifs" ? "AIFS AI" : m.model.toUpperCase()}
-                        </div>
-                        <div className="text-lg font-bold leading-tight my-0.5">
-                          {pct(m.nightAvgCloud?.total)}
-                        </div>
-                        <div className="text-[10px] font-bold">
-                          {m.referenceOnly ? "仅供参考" : m.timing.freshness === "stale" ? "已延迟" : m.available ? voteLabelCn(m.magiVote) : "无数据"}
-                        </div>
-                      </div>
-                    ))}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="group" aria-label="参与决策的气象模型">
+                    {modelIds.map((id) => {
+                      const m = selectedSpot[id];
+                      const enabled = !disabledModels.includes(id);
+                      const name = modelNames[id];
+                      const state = !enabled ? "仅供参考"
+                        : m.timing.freshness === "stale" ? "已延迟"
+                        : m.available ? voteLabelCn(m.magiVote) : "无数据";
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="switch"
+                          aria-label={name + " 参与决策"}
+                          aria-checked={enabled}
+                          aria-description={pct(m.nightAvgCloud?.total) + " · " + state}
+                          title={enabled ? "点击让 " + name + " 仅供参考" : "点击让 " + name + " 参与决策"}
+                          onClick={() => toggleModel(id)}
+                          className="eva-magi-chamber text-left"
+                          data-vote={enabled ? m.magiVote : undefined}
+                          style={{
+                            fontFamily: "var(--eva-mono), monospace",
+                            color: enabled ? voteColor(m.magiVote) : "var(--eu-muted)",
+                          }}
+                        >
+                          <span className="block text-[10px] tracking-wider" style={{ color: "var(--eu-muted)" }}>
+                            {m.magiNode}
+                          </span>
+                          <span className="flex items-center justify-between gap-1 text-xs font-bold">
+                            <span style={{ color: "var(--eu-ink)" }}>{name}</span>
+                            {enabled ? <ToggleRight size={16} /> : <ToggleLeft size={16} />}
+                          </span>
+                          <span className="block text-lg font-bold leading-tight my-0.5">
+                            {pct(m.nightAvgCloud?.total)}
+                          </span>
+                          <span className="block text-[10px] font-bold">{state}</span>
+                        </button>
+                      );
+                    })}
                   </div>
+                  <p className="mt-2 mb-0 text-[11px]" style={{ color: "var(--eu-muted)" }}>
+                    点击卡片切换参与决策的模型 · 已启用 {modelIds.length - disabledModels.length}/{modelIds.length}
+                    {disabledModels.length >= modelIds.length - 1 && " · 推荐需至少两个有效模型"}
+                  </p>
                 </div>
               </div>
             </section>
 
-            <NightPlan
-              key={selectedSpot.lat + "," + selectedSpot.lon + selectedSpot.lightPollution.source}
-              spot={selectedSpot}
-              save={save}
-              saved={isSpotSaved(selectedSpot)}
-              toggle={toggleSaveSpot}
-            />
+            <div inert={loading}>
+              <NightPlan
+                key={selectedSpot.lat + "," + selectedSpot.lon + selectedSpot.lightPollution.source}
+                spot={selectedSpot}
+                save={save}
+                saved={isSpotSaved(selectedSpot)}
+                toggle={toggleSaveSpot}
+              />
+            </div>
             {/* SECTION 2: 4-COLUMN KPI TELEMETRY TILES */}
-            <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <section inert={loading} className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <EvaStatTile
                 label="PHOTO QUALITY"
                 labelJp="拍摄质量"
@@ -777,13 +835,13 @@ export function AstroDashboard() {
             </section>
 
             {/* SECTION 3: TACTICAL MAP (7 COLS) + SELECTED SITE TELEMETRY & MOON (5 COLS) */}
-            <section className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+            <section inert={loading} className="grid grid-cols-1 xl:grid-cols-12 gap-4">
               {/* Interactive Tactical Map */}
               <div className="eva-card xl:col-span-7 flex flex-col">
                 <div className="eva-card-head">
                   <span className="eva-card-title">
                     <Layers className="w-3.5 h-3.5" />
-                    TACTICAL SKY MAP // 地形 · VIIRS 光污染 · 红外卫星云图
+                    TACTICAL SKY MAP // 地形 · 2025 天顶光害 · 红外卫星云图
                   </span>
                   <span className="eva-card-note">IR SAT: {data.satellite.irSourceName}</span>
                 </div>
@@ -811,7 +869,7 @@ export function AstroDashboard() {
                       <Compass className="w-3.5 h-3.5" />
                       {probingCoord
                         ? `正在探测 (${probingCoord.lat.toFixed(3)}°, ${probingCoord.lon.toFixed(3)}°)...`
-                        : `${selectedSpot.id === "PROBE" ? "⊕ 地图点选实况" : `当前锁定: ${selectedSpot.id}`} · ${selectedSpot.name}`}
+                        : `${selectedSpot.id === "PROBE" ? "⊕ 单点探测" : `当前锁定: ${selectedSpot.id}`} · ${selectedSpot.name}`}
                     </span>
                     <span className="eva-card-note">
                       <Mountain className="w-3 h-3 inline mr-1" />
@@ -856,9 +914,7 @@ export function AstroDashboard() {
                           以此为中心扫描周边
                         </button>
                         <a
-                          href={`https://uri.amap.com/marker?position=${selectedSpot.lon},${selectedSpot.lat}&name=${encodeURIComponent(
-                            selectedSpot.name,
-                          )}`}
+                          href={amapMarker(selectedSpot, selectedSpot.name)}
                           target="_blank"
                           rel="noreferrer"
                           className="underline"
@@ -984,7 +1040,7 @@ export function AstroDashboard() {
                   </div>
                   {updatingSky && (
                     <div className="p-3.5 text-xs" role="status">
-                      {probingCoord ? "正在更新地图点选位置的月出月落…" : `正在更新${origin.name}的月出月落…`}
+                      {probingCoord ? "正在更新所选坐标的月出月落…" : `正在更新${origin.name}的月出月落…`}
                     </div>
                   )}
                   <div className="p-3.5" hidden={updatingSky}>
@@ -1069,9 +1125,11 @@ export function AstroDashboard() {
               </div>
             </section>
 
-            <WeatherCharts spot={selectedSpot} />
+            <div inert={loading}>
+              <WeatherCharts spot={selectedSpot} />
+            </div>
             {/* SECTION 5: ALL CANDIDATE SPOTS RANKING TABLE + DEEP SKY TARGETS */}
-            <section className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+            <section inert={loading} className="grid grid-cols-1 xl:grid-cols-12 gap-4">
               <SpotRanking data={data} selectedSpot={selectedSpot} setSelectedSpotId={setSelectedSpotId} />
               <TargetList
                 selectedSpot={selectedSpot}
