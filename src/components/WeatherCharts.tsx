@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { horizonAt } from "@/lib/terrain";
 import type { CandidateSpot } from "@/lib/types";
 import { fallbackOrder, modelIds, modelLabel, type ModelId } from "@/lib/forecastModels";
@@ -20,7 +20,7 @@ function horizonTone(deg: number | null): { label: string; color: string } {
   return { label: `${deg.toFixed(1)}° 遮挡`, color: "var(--eu-alert)" };
 }
 
-export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
+export const WeatherCharts = memo(function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
   const [layerSource, setLayerSource] = useState<LayerSource>("auto");
   // Use the exact profile that was used for ranking, even if terrain was unavailable.
   const horizonDeg = s.horizonDeg;
@@ -336,4 +336,4 @@ export function WeatherCharts({ spot: s }: { spot: CandidateSpot }) {
       </div>
     </section>
   );
-}
+});

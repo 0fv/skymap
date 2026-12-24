@@ -396,7 +396,7 @@ export function evaluate(
     const best = tr.choices[0];
     const range = best ?? longestWindow(tr.visible);
     if (!range && tr !== primary) return [];
-    const { code, name, type, constellation, magnitude } = tr.meta;
+    const { code, name, type, constellation, magnitude, sizeArcmin, paDeg, raHours, decDeg } = tr.meta;
     const { category, categoryLabel } = targetCategoryInfo(tr.meta);
     const event = tr.event;
     const note = event
@@ -423,6 +423,10 @@ export function evaluate(
       categoryLabel,
       constellation,
       magnitude,
+      sizeArcmin: sizeArcmin ?? null,
+      paDeg: paDeg ?? null,
+      raDeg: raHours != null ? Math.round(raHours * 15 * 10000) / 10000 : null,
+      decDeg: decDeg ?? null,
       note,
       score,
       rankingScore,

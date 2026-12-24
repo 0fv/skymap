@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CandidateSpot, PlanningOptions, SavedSpot, ScanResponse, SpotForecast, TargetMode } from "@/lib/types";
 import { parseSpots } from "@/lib/request";
 import { defaultCoordinateSource, parseCoordinateInput, toWgs84, type CoordinateSource } from "@/lib/coordinates";
@@ -11,18 +11,16 @@ const fallback = { name: "北京（默认）", lat: 39.9042, lon: 116.4074 };
 type City = { name: string; lat: number; lon: number; isWater?: boolean };
 type Geo = City & { displayName: string; id: string | number };
 const same = (a: City, b: City) => haversineKm(a.lat, a.lon, b.lat, b.lon) < 0.05;
-function favorites(items: SavedSpot[]) {
-  return JSON.stringify(
-    items.map(({ lat, lon, name, sqm, category, accessNote, isWater }) => ({
-      lat,
-      lon,
-      name,
-      sqm,
-      category,
-      accessNote,
-      isWater: Boolean(isWater || category === "海域点选"),
-    })),
-  );
+function favoritePayloads(items: SavedSpot[]) {
+  return items.map(({ lat, lon, name, sqm, category, accessNote, isWater }) => ({
+    lat,
+    lon,
+    name,
+    sqm,
+    category,
+    accessNote,
+    isWater: Boolean(isWater || category === "海域点选"),
+  }));
 }
 
 async function probeAt(
@@ -191,21 +189,37 @@ export function useScan() {
       c.abort();
     };
   }, [placeQuery]);
-  const customSpots = favorites(savedSpots);
-  const body = JSON.stringify({
-    lat: origin.lat,
-    lon: origin.lon,
-    name: origin.name,
-    originIsWater: Boolean(origin.isWater),
-    radius: radiusKm,
-    mode,
-    disabledModels,
-    targetMode,
-    targetCode,
-    ...planning,
-    day: dayOffset,
-    customSpots: JSON.parse(customSpots),
-  });
+  const body = useMemo(
+    () =>
+      JSON.stringify({
+        lat: origin.lat,
+        lon: origin.lon,
+        name: origin.name,
+        originIsWater: Boolean(origin.isWater),
+        radius: radiusKm,
+        mode,
+        disabledModels,
+        targetMode,
+        targetCode,
+        ...planning,
+        day: dayOffset,
+        customSpots: favoritePayloads(savedSpots),
+      }),
+    [
+      origin.lat,
+      origin.lon,
+      origin.name,
+      origin.isWater,
+      radiusKm,
+      mode,
+      disabledModels,
+      targetMode,
+      targetCode,
+      planning,
+      dayOffset,
+      savedSpots,
+    ],
+  );
 
   useEffect(() => {
     if (!ready) return;
@@ -251,12 +265,15 @@ export function useScan() {
     return () => c.abort();
   }, [body, version, ready]);
 
-  const setSelectedSpotId = (id: string) => {
-    probe.current?.abort();
-    setProbing(null);
-    pin(id === "PROBE" ? probedSpot : (data?.spots.find((s) => s.id === id) ?? null));
-    select(id);
-  };
+  const setSelectedSpotId = useCallback(
+    (id: string) => {
+      probe.current?.abort();
+      setProbing(null);
+      pin(id === "PROBE" ? probedSpot : (data?.spots.find((s) => s.id === id) ?? null));
+      select(id);
+    },
+    [data, pin, probedSpot],
+  );
   const handleProbePoint = async (lat: number, lon: number) => {
     if (loading || !data) return;
     probe.current?.abort();

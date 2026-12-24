@@ -300,6 +300,10 @@ export interface TargetPlanInfo {
   type: string;
   constellation: string;
   magnitude: string;
+  sizeArcmin?: [number, number] | null;
+  paDeg?: number | null;
+  raDeg?: number | null;
+  decDeg?: number | null;
   horizonState: "crossing" | "above" | "below";
   riseTime: string | null;
   setTime: string | null;
@@ -407,6 +411,10 @@ export interface SkyTarget {
   categoryLabel?: string;
   constellation: string;
   magnitude: string;
+  sizeArcmin?: [number, number] | null;
+  paDeg?: number | null;
+  raDeg?: number | null;
+  decDeg?: number | null;
   bestWindow: string;
   note: string;
   rank?: number;

@@ -260,7 +260,8 @@ function main() {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   const rows = db
     .prepare(
-      `SELECT name, long_name, catalog_identifier, type, ra, dec, magnitude
+      `SELECT name, long_name, catalog_identifier, type, ra, dec, magnitude,
+              major_axis, minor_axis, position_angle
        FROM cat
        WHERE ra IS NOT NULL AND dec IS NOT NULL AND NOT (ra = 0 AND dec = 0)`,
     )
@@ -309,14 +310,43 @@ function main() {
     const zhName = ZH_NAMES[code];
     const displayName = zhName || englishName || code;
     const aliasStr = aliases.length ? aliases.join("|") : "";
+    const majArcmin =
+      typeof row.major_axis === "number" && Number.isFinite(row.major_axis) && row.major_axis > 0
+        ? Math.round(row.major_axis * 100) / 100
+        : null;
+    const minArcmin =
+      typeof row.minor_axis === "number" && Number.isFinite(row.minor_axis) && row.minor_axis > 0
+        ? Math.round(row.minor_axis * 100) / 100
+        : null;
+    const paDeg =
+      typeof row.position_angle === "number" && Number.isFinite(row.position_angle)
+        ? Math.round(row.position_angle)
+        : null;
 
-    const entry = aliasStr
-      ? [code, displayName, tIdx, cIdx, mag, raHours, decDeg, aliasStr]
-      : [code, displayName, tIdx, cIdx, mag, raHours, decDeg];
+    const entry = [
+      code,
+      displayName,
+      tIdx,
+      cIdx,
+      mag,
+      raHours,
+      decDeg,
+      aliasStr || null,
+      majArcmin,
+      minArcmin,
+      paDeg,
+    ];
+    while (entry.length > 7 && entry[entry.length - 1] === null) {
+      entry.pop();
+    }
 
     const key = code.toUpperCase();
     const prev = byCode.get(key);
-    if (!prev || (prev[4] === null && mag !== null)) {
+    if (
+      !prev ||
+      (prev[4] === null && mag !== null) ||
+      ((prev[8] ?? null) === null && majArcmin !== null)
+    ) {
       byCode.set(key, entry);
     }
   }

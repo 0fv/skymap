@@ -66,9 +66,19 @@ async function handleProbe(request: Request) {
 }
 
 export async function GET(request: Request) {
-  return handleProbe(request);
+  try {
+    return await handleProbe(request);
+  } catch (err) {
+    console.error("[/api/probe GET]", err);
+    return NextResponse.json({ error: "单点探测服务暂时不可用，请稍后重试" }, { status: 500 });
+  }
 }
 
 export async function POST(request: Request) {
-  return handleProbe(request);
+  try {
+    return await handleProbe(request);
+  } catch (err) {
+    console.error("[/api/probe POST]", err);
+    return NextResponse.json({ error: "单点探测服务暂时不可用，请稍后重试" }, { status: 500 });
+  }
 }

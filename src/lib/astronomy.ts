@@ -4,6 +4,7 @@ import {
   RotateVector, Rotation_EQJ_EQD, SearchAltitude, SearchMoonPhase, SearchRiseSet, Spherical, VectorFromSphere,
 } from "astronomy-engine";
 import { isAstronomicalNight, shiftDate } from "./observingDate";
+import { memoizeSync } from "./cache";
 import type { MoonInfo, SkyTarget, TwilightWindow } from "./types";
 import { clamp, round1 } from "./utils";
 
@@ -141,7 +142,14 @@ function solarEvents(observer: Observer, start: number, end: number) {
   };
 }
 
+const astronomyCache = memoizeSync<ReturnType<typeof computeAstronomyUncached>>(512);
+
 export function computeAstronomy(lat: number, lon: number, noon: TZDate) {
+  const key = `${lat.toFixed(4)},${lon.toFixed(4)},${+noon},${noon.timeZone ?? ""}`;
+  return astronomyCache(key, () => computeAstronomyUncached(lat, lon, noon));
+}
+
+function computeAstronomyUncached(lat: number, lon: number, noon: TZDate) {
   const tomorrow = shiftDate(noon, 1);
   const observer = new Observer(lat, lon, 0);
   const { dark, ...solar } = solarEvents(observer, +noon, +tomorrow);

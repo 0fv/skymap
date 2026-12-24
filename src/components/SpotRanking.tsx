@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { MapPin } from "lucide-react";
 import { modelIds, modelLabel } from "@/lib/forecastModels";
 import { pct } from "./NightPlan";
@@ -15,7 +16,7 @@ function voteColor(vote: MagiVote): string {
   return "var(--eu-alert)";
 }
 
-export function SpotRanking({
+export const SpotRanking = memo(function SpotRanking({
   data,
   selectedSpot,
   setSelectedSpotId,
@@ -165,4 +166,4 @@ export function SpotRanking({
       </table>
     </div>
   );
-}
+});

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   Bookmark,
   Check,
@@ -20,10 +21,18 @@ import {
   Wind,
 } from "lucide-react";
 import { ForecastCalendar } from "./ForecastCalendar";
+import { EquipmentPanel, type PreviewTarget } from "./EquipmentPanel";
 import { TargetList } from "./TargetList";
 import { SpotRanking } from "./SpotRanking";
 import { WeatherCharts } from "./WeatherCharts";
 import { PlanningControls } from "./PlanningControls";
+import { TeslaFullscreenControl } from "./TeslaFullscreenControl";
+import {
+  DEFAULT_EQUIPMENT_CONFIG,
+  computeOpticalMetrics,
+  type EquipmentConfig,
+  type SavedEquipmentProfile,
+} from "@/lib/optics";
 
 import { EvaMeter } from "@/components/evangelion/meter";
 import { EvaProgress } from "@/components/evangelion/progress";
@@ -32,9 +41,23 @@ import { EvaStatTile } from "@/components/evangelion/sync/stat-tile";
 import type { EvaTheme } from "@/components/evangelion/theme";
 import { MoonPhaseVisual } from "@/components/MoonPhaseVisual";
 import { MoonEvents } from "./MoonEvents";
-import { TacticalMap } from "@/components/TacticalMap";
 import type { CandidateSpot, MagiVote } from "@/lib/types";
-import { recommendedModeForTarget } from "@/lib/targets";
+import { recommendedModeForClientTarget } from "@/lib/featuredTargets";
+
+const TacticalMap = dynamic(
+  () => import("@/components/TacticalMap").then((m) => m.TacticalMap),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        className="eva-card flex items-center justify-center text-xs"
+        style={{ height: 500, color: "var(--eu-muted)", fontFamily: "var(--eva-mono), monospace" }}
+      >
+        正在加载战术星图与图层引擎...
+      </div>
+    ),
+  },
+);
 
 import { modelIds, modelNames } from "@/lib/forecastModels";
 import { amapMarker, type CoordinateSource } from "@/lib/coordinates";
@@ -106,6 +129,66 @@ export function AstroDashboard() {
   const [halation, setHalation] = useState(true);
   const [redVision, setRedVision] = useState(false);
 
+  const [equipment, setEquipment] = useState<EquipmentConfig>(DEFAULT_EQUIPMENT_CONFIG);
+  const [savedEquipment, setSavedEquipment] = useState<SavedEquipmentProfile[]>([]);
+  const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+
+  useEffect(() => {
+    try {
+      const rawCfg = window.localStorage.getItem("terra.equipment.v1");
+      if (rawCfg) {
+        const parsed = JSON.parse(rawCfg) as Partial<EquipmentConfig>;
+        setEquipment((prev) => ({ ...prev, ...parsed }));
+      }
+      const rawSaved = window.localStorage.getItem("terra.equipment.profiles.v1");
+      if (rawSaved) {
+        const parsed = JSON.parse(rawSaved) as SavedEquipmentProfile[];
+        if (Array.isArray(parsed)) setSavedEquipment(parsed);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleEquipmentChange = useCallback((next: EquipmentConfig) => {
+    setEquipment(next);
+    try {
+      window.localStorage.setItem("terra.equipment.v1", JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleSaveEquipmentProfile = useCallback(
+    (label: string) => {
+      setSavedEquipment((prev) => {
+        const next: SavedEquipmentProfile[] = [
+          { id: String(Date.now()), label, config: equipment },
+          ...prev.filter((p) => p.label !== label),
+        ].slice(0, 8);
+        try {
+          window.localStorage.setItem("terra.equipment.profiles.v1", JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    },
+    [equipment],
+  );
+
+  const handleDeleteEquipmentProfile = useCallback((id: string) => {
+    setSavedEquipment((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      try {
+        window.localStorage.setItem("terra.equipment.profiles.v1", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
   const {
     origin,
     radiusKm,
@@ -148,12 +231,49 @@ export function AstroDashboard() {
     setTargetCode,
     setDayOffset,
   } = useScan();
+  const handleDay = useCallback(
+    (day: number) => {
+      setDayOffset(day);
+      runScan();
+    },
+    [setDayOffset, runScan],
+  );
+  const handleSelectTarget = useCallback(
+    (code: string | null) => {
+      setPreviewTarget(null);
+      setTargetCode(code);
+      const autoMode = recommendedModeForClientTarget(code);
+      if (autoMode) setTargetMode(autoMode);
+      runScan();
+    },
+    [setTargetCode, setTargetMode, runScan],
+  );
   const [copiedSpot, setCopiedSpot] = useState<CandidateSpot | null>(null);
   const selectedSpot = useMemo(() => {
     if (!data) return null;
     if (selectedSpotId === "PROBE" && probedSpot) return probedSpot;
     return data.spots.find((s) => s.id === selectedSpotId) ?? data.spots[0] ?? null;
   }, [data, selectedSpotId, probedSpot]);
+
+  const equipmentMetrics = useMemo(
+    () => computeOpticalMetrics(equipment, selectedSpot?.atmosphere.seeingIndex),
+    [equipment, selectedSpot?.atmosphere.seeingIndex],
+  );
+
+  const effectivePreviewTarget = useMemo<PreviewTarget | null>(() => {
+    if (previewTarget) return previewTarget;
+    const fallback = selectedSpot?.targetPlan ?? selectedSpot?.targets[0] ?? null;
+    if (!fallback) return null;
+    return {
+      code: fallback.code,
+      name: fallback.name,
+      category: "category" in fallback ? fallback.category : undefined,
+      sizeArcmin: fallback.sizeArcmin,
+      paDeg: fallback.paDeg,
+      raDeg: fallback.raDeg,
+      decDeg: fallback.decDeg,
+    };
+  }, [previewTarget, selectedSpot]);
 
   const updatingModels = selectedSpot && modelIds.some(
     (id) => selectedSpot[id].referenceOnly !== disabledModels.includes(id),
@@ -419,6 +539,7 @@ export function AstroDashboard() {
             >
               FX:{halation ? "ON" : "OFF"}
             </button>
+            <TeslaFullscreenControl />
           </div>
         </header>
 
@@ -566,10 +687,7 @@ export function AstroDashboard() {
                 data={data}
                 lockedSpot={locked ? selectedSpot : null}
                 savedCount={savedSpots.length}
-                onDay={(day) => {
-                  setDayOffset(day);
-                  runScan();
-                }}
+                onDay={handleDay}
               />
             </div>
             <section className="eva-hero" aria-label="机位与 MAGI 评估">
@@ -1128,18 +1246,32 @@ export function AstroDashboard() {
             <div inert={loading}>
               <WeatherCharts spot={selectedSpot} />
             </div>
+            {/* SECTION 4.5: EQUIPMENT & FOV PLANNER (STANDALONE CARD, ALWAYS INTERACTIVE) */}
+            <div>
+              <EquipmentPanel
+                config={equipment}
+                metrics={equipmentMetrics}
+                savedProfiles={savedEquipment}
+                onChange={handleEquipmentChange}
+                onSaveProfile={handleSaveEquipmentProfile}
+                onDeleteProfile={handleDeleteEquipmentProfile}
+                previewTarget={effectivePreviewTarget}
+                lockedTargetCode={targetCode}
+                tonightTargets={selectedSpot.targets}
+                onPreviewTarget={setPreviewTarget}
+                onLockTarget={handleSelectTarget}
+              />
+            </div>
             {/* SECTION 5: ALL CANDIDATE SPOTS RANKING TABLE + DEEP SKY TARGETS */}
             <section inert={loading} className="grid grid-cols-1 xl:grid-cols-12 gap-4">
               <SpotRanking data={data} selectedSpot={selectedSpot} setSelectedSpotId={setSelectedSpotId} />
               <TargetList
                 selectedSpot={selectedSpot}
                 targetCode={targetCode}
-                onSelectTarget={(code) => {
-                  setTargetCode(code);
-                  const autoMode = recommendedModeForTarget(code);
-                  if (autoMode) setTargetMode(autoMode);
-                  runScan();
-                }}
+                previewTargetCode={effectivePreviewTarget?.code ?? null}
+                onSelectTarget={handleSelectTarget}
+                onPreviewTarget={setPreviewTarget}
+                equipmentMetrics={equipmentMetrics}
               />
             </section>
           </main>

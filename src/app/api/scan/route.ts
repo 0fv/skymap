@@ -121,9 +121,19 @@ async function handleScan(request: Request) {
 }
 
 export async function GET(request: Request) {
-  return handleScan(request);
+  try {
+    return await handleScan(request);
+  } catch (err) {
+    console.error("[/api/scan GET]", err);
+    return NextResponse.json({ error: "扫描服务暂时不可用，请稍后重试" }, { status: 500 });
+  }
 }
 
 export async function POST(request: Request) {
-  return handleScan(request);
+  try {
+    return await handleScan(request);
+  } catch (err) {
+    console.error("[/api/scan POST]", err);
+    return NextResponse.json({ error: "扫描服务暂时不可用，请稍后重试" }, { status: 500 });
+  }
 }

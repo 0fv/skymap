@@ -18,6 +18,8 @@ export interface CatalogTargetMeta {
   type: string;
   constellation: string;
   magnitude: string;
+  sizeArcmin?: [number, number];
+  paDeg?: number;
   raHours?: number;
   decDeg?: number;
   body?: Body;
@@ -26,33 +28,45 @@ export interface CatalogTargetMeta {
 }
 
 const CURATED_TARGETS: CatalogTargetMeta[] = [
-  { code: "M31", name: "仙女座大星系", type: "螺旋星系", constellation: "仙女座", magnitude: "3.4m", raHours: 0.712, decDeg: 41.269, featured: true },
-  { code: "M42", name: "猎户座大星云", type: "发射星云", constellation: "猎户座", magnitude: "4.0m", raHours: 5.588, decDeg: -5.391, featured: true },
-  { code: "M45", name: "昴星团 (七姊妹)", type: "疏散星团", constellation: "金牛座", magnitude: "1.6m", raHours: 3.791, decDeg: 24.117, featured: true },
-  { code: "M33", name: "三角座星系", type: "螺旋星系", constellation: "三角座", magnitude: "5.7m", raHours: 1.564, decDeg: 30.66, featured: true },
-  { code: "NGC 2244", name: "玫瑰星云", type: "发射星云", constellation: "麒麟座", magnitude: "4.8m", raHours: 6.532, decDeg: 4.948, featured: true },
-  { code: "IC 434", name: "马头星云", type: "暗/发射星云", constellation: "猎户座", magnitude: "6.8m", raHours: 5.683, decDeg: -2.458, featured: true },
-  { code: "IC 1805", name: "心脏星云", type: "发射星云", constellation: "仙后座", magnitude: "6.5m", raHours: 2.545, decDeg: 61.45, featured: true },
-  { code: "NGC 869/884", name: "英仙座双星团", type: "疏散星团", constellation: "英仙座", magnitude: "3.7m", raHours: 2.33, decDeg: 57.13, featured: true },
-  { code: "M81/M82", name: "波德 & 雪茄星系", type: "星系对", constellation: "大熊座", magnitude: "6.9m", raHours: 9.926, decDeg: 69.065, featured: true },
-  { code: "M51", name: "涡状星系", type: "螺旋星系", constellation: "猎犬座", magnitude: "8.4m", raHours: 13.498, decDeg: 47.195, featured: true },
-  { code: "M101", name: "风车星系", type: "螺旋星系", constellation: "大熊座", magnitude: "7.9m", raHours: 14.053, decDeg: 54.349, featured: true },
-  { code: "M44", name: "鬼星团 (蜂巢)", type: "疏散星团", constellation: "巨蟹座", magnitude: "3.7m", raHours: 8.673, decDeg: 19.67, featured: true },
-  { code: "M104", name: "草帽星系", type: "螺旋星系", constellation: "室女座", magnitude: "8.0m", raHours: 12.667, decDeg: -11.623, featured: true },
+  { code: "M31", name: "仙女座大星系", type: "螺旋星系", constellation: "仙女座", magnitude: "3.4m", sizeArcmin: [178, 63], paDeg: 35, raHours: 0.712, decDeg: 41.269, featured: true },
+  { code: "M42", name: "猎户座大星云", type: "发射星云", constellation: "猎户座", magnitude: "4.0m", sizeArcmin: [90, 60], raHours: 5.588, decDeg: -5.391, featured: true },
+  { code: "M45", name: "昴星团 (七姊妹)", type: "疏散星团", constellation: "金牛座", magnitude: "1.6m", sizeArcmin: [110, 110], raHours: 3.791, decDeg: 24.117, featured: true },
+  { code: "M33", name: "三角座星系", type: "螺旋星系", constellation: "三角座", magnitude: "5.7m", sizeArcmin: [68, 42], paDeg: 23, raHours: 1.564, decDeg: 30.66, featured: true },
+  { code: "NGC 2244", name: "玫瑰星云", type: "发射星云", constellation: "麒麟座", magnitude: "4.8m", sizeArcmin: [80, 60], raHours: 6.532, decDeg: 4.948, featured: true },
+  { code: "IC 434", name: "马头星云", type: "暗/发射星云", constellation: "猎户座", magnitude: "6.8m", sizeArcmin: [60, 10], raHours: 5.683, decDeg: -2.458, featured: true },
+  { code: "IC 1805", name: "心脏星云", type: "发射星云", constellation: "仙后座", magnitude: "6.5m", sizeArcmin: [150, 150], raHours: 2.545, decDeg: 61.45, featured: true },
+  { code: "IC 1848", name: "灵魂星云", type: "发射星云", constellation: "仙后座", magnitude: "6.5m", sizeArcmin: [150, 75], raHours: 2.855, decDeg: 60.433, featured: true },
+  { code: "NGC 1499", name: "加利福尼亚星云", type: "发射星云", constellation: "英仙座", magnitude: "5.0m", sizeArcmin: [145, 40], raHours: 4.054, decDeg: 36.42, featured: true },
+  { code: "IC 443", name: "水母星云", type: "超新星遗迹", constellation: "双子座", magnitude: "7.0m", sizeArcmin: [50, 40], raHours: 6.283, decDeg: 22.517, featured: true },
+  { code: "M78", name: "猎户座反射星云", type: "发射星云", constellation: "猎户座", magnitude: "8.3m", sizeArcmin: [8, 6], raHours: 5.779, decDeg: 0.08, featured: true },
+  { code: "M1", name: "蟹状星云", type: "超新星遗迹", constellation: "金牛座", magnitude: "8.4m", sizeArcmin: [6, 4], raHours: 5.575, decDeg: 22.015, featured: true },
+  { code: "NGC 281", name: "吃豆人星云", type: "发射星云", constellation: "仙后座", magnitude: "7.4m", sizeArcmin: [35, 30], raHours: 0.881, decDeg: 56.628, featured: true },
+  { code: "NGC 869/884", name: "英仙座双星团", type: "疏散星团", constellation: "英仙座", magnitude: "3.7m", sizeArcmin: [60, 30], raHours: 2.33, decDeg: 57.13, featured: true },
+  { code: "M81/M82", name: "波德 & 雪茄星系", type: "星系对", constellation: "大熊座", magnitude: "6.9m", sizeArcmin: [48, 25], raHours: 9.926, decDeg: 69.065, featured: true },
+  { code: "M51", name: "涡状星系", type: "螺旋星系", constellation: "猎犬座", magnitude: "8.4m", sizeArcmin: [11, 7], raHours: 13.498, decDeg: 47.195, featured: true },
+  { code: "M101", name: "风车星系", type: "螺旋星系", constellation: "大熊座", magnitude: "7.9m", sizeArcmin: [28, 27], raHours: 14.053, decDeg: 54.349, featured: true },
+  { code: "M44", name: "鬼星团 (蜂巢)", type: "疏散星团", constellation: "巨蟹座", magnitude: "3.7m", sizeArcmin: [95, 95], raHours: 8.673, decDeg: 19.67, featured: true },
+  { code: "M104", name: "草帽星系", type: "螺旋星系", constellation: "室女座", magnitude: "8.0m", sizeArcmin: [9, 4], paDeg: 89, raHours: 12.667, decDeg: -11.623, featured: true },
+  { code: "NGC 253", name: "玉夫座星系 (银币星系)", type: "螺旋星系", constellation: "玉夫座", magnitude: "7.2m", sizeArcmin: [27.5, 6.8], paDeg: 52, raHours: 0.793, decDeg: -25.288, featured: true },
   { code: "Sgr A*", name: "银河核心 (银心)", type: "银心结构", constellation: "人马座", magnitude: "—", ...GALACTIC_CENTER, featured: true },
-  { code: "M8/M20", name: "礁湖 & 三叶星云", type: "发射星云", constellation: "人马座", magnitude: "6.0m", raHours: 18.06, decDeg: -24.38, featured: true },
-  { code: "M16", name: "鹰状星云 (创生之柱)", type: "发射星云", constellation: "巨蛇座", magnitude: "6.4m", raHours: 18.313, decDeg: -13.783, featured: true },
-  { code: "M17", name: "奥米茄星云", type: "发射星云", constellation: "人马座", magnitude: "6.0m", raHours: 18.346, decDeg: -16.177, featured: true },
-  { code: "M13", name: "武仙座球状星团", type: "球状星团", constellation: "武仙座", magnitude: "5.8m", raHours: 16.695, decDeg: 36.461, featured: true },
-  { code: "M57", name: "环状星云", type: "行星状星云", constellation: "天琴座", magnitude: "8.8m", raHours: 18.893, decDeg: 33.029, featured: true },
-  { code: "M27", name: "哑铃星云", type: "行星状星云", constellation: "狐狸座", magnitude: "7.5m", raHours: 19.993, decDeg: 22.721, featured: true },
-  { code: "NGC 7000", name: "北美洲星云", type: "发射星云", constellation: "天鹅座", magnitude: "4.0m", raHours: 20.988, decDeg: 44.33, featured: true },
-  { code: "NGC 6992", name: "东面纱星云", type: "超新星遗迹", constellation: "天鹅座", magnitude: "7.0m", raHours: 20.94, decDeg: 31.72, featured: true },
-  { code: "JUPITER", name: "木星", type: "行星", constellation: "太阳系", magnitude: "-2.5m", body: Body.Jupiter, featured: true },
-  { code: "SATURN", name: "土星", type: "行星", constellation: "太阳系", magnitude: "0.6m", body: Body.Saturn, featured: true },
-  { code: "MARS", name: "火星", type: "行星", constellation: "太阳系", magnitude: "-0.5m", body: Body.Mars, featured: true },
-  { code: "VENUS", name: "金星", type: "行星", constellation: "太阳系", magnitude: "—", body: Body.Venus, featured: true },
-  { code: "MOON", name: "月面", type: "天然卫星", constellation: "太阳系", magnitude: "-12m", body: Body.Moon, featured: true },
+  { code: "M8/M20", name: "礁湖 & 三叶星云", type: "发射星云", constellation: "人马座", magnitude: "6.0m", sizeArcmin: [110, 60], raHours: 18.06, decDeg: -24.38, featured: true },
+  { code: "M16", name: "鹰状星云 (创生之柱)", type: "发射星云", constellation: "巨蛇座", magnitude: "6.4m", sizeArcmin: [35, 28], raHours: 18.313, decDeg: -13.783, featured: true },
+  { code: "M17", name: "奥米茄星云", type: "发射星云", constellation: "人马座", magnitude: "6.0m", sizeArcmin: [46, 37], raHours: 18.346, decDeg: -16.177, featured: true },
+  { code: "M13", name: "武仙座球状星团", type: "球状星团", constellation: "武仙座", magnitude: "5.8m", sizeArcmin: [20, 20], raHours: 16.695, decDeg: 36.461, featured: true },
+  { code: "M57", name: "环状星云", type: "行星状星云", constellation: "天琴座", magnitude: "8.8m", sizeArcmin: [1.4, 1.0], raHours: 18.893, decDeg: 33.029, featured: true },
+  { code: "M27", name: "哑铃星云", type: "行星状星云", constellation: "狐狸座", magnitude: "7.5m", sizeArcmin: [8, 5.6], raHours: 19.993, decDeg: 22.721, featured: true },
+  { code: "NGC 7000", name: "北美洲星云", type: "发射星云", constellation: "天鹅座", magnitude: "4.0m", sizeArcmin: [120, 100], raHours: 20.988, decDeg: 44.33, featured: true },
+  { code: "IC 5070", name: "鹈鹕星云", type: "发射星云", constellation: "天鹅座", magnitude: "8.0m", sizeArcmin: [60, 50], raHours: 20.85, decDeg: 44.367, featured: true },
+  { code: "IC 1396", name: "象鼻星云", type: "发射星云", constellation: "仙王座", magnitude: "3.5m", sizeArcmin: [170, 140], raHours: 21.651, decDeg: 57.5, featured: true },
+  { code: "NGC 6888", name: "新月星云", type: "发射星云", constellation: "天鹅座", magnitude: "7.4m", sizeArcmin: [20, 10], raHours: 20.201, decDeg: 38.355, featured: true },
+  { code: "NGC 6992", name: "东面纱星云", type: "超新星遗迹", constellation: "天鹅座", magnitude: "7.0m", sizeArcmin: [60, 15], raHours: 20.94, decDeg: 31.72, featured: true },
+  { code: "NGC 6960", name: "西面纱星云 (女巫扫帚)", type: "超新星遗迹", constellation: "天鹅座", magnitude: "7.0m", sizeArcmin: [70, 15], raHours: 20.761, decDeg: 30.717, featured: true },
+  { code: "NGC 7293", name: "螺旋星云 (上帝之眼)", type: "行星状星云", constellation: "宝瓶座", magnitude: "7.6m", sizeArcmin: [16, 12], raHours: 22.494, decDeg: -20.837, featured: true },
+  { code: "JUPITER", name: "木星", type: "行星", constellation: "太阳系", magnitude: "-2.5m", sizeArcmin: [0.72, 0.67], body: Body.Jupiter, featured: true },
+  { code: "SATURN", name: "土星", type: "行星", constellation: "太阳系", magnitude: "0.6m", sizeArcmin: [0.3, 0.3], body: Body.Saturn, featured: true },
+  { code: "MARS", name: "火星", type: "行星", constellation: "太阳系", magnitude: "-0.5m", sizeArcmin: [0.22, 0.22], body: Body.Mars, featured: true },
+  { code: "VENUS", name: "金星", type: "行星", constellation: "太阳系", magnitude: "—", sizeArcmin: [0.35, 0.35], body: Body.Venus, featured: true },
+  { code: "MOON", name: "月面", type: "天然卫星", constellation: "太阳系", magnitude: "-12m", sizeArcmin: [31.1, 31.1], body: Body.Moon, featured: true },
 ];
 
 // Approximate catalog centers in hours of right ascension and degrees of declination.
@@ -83,7 +97,19 @@ for (const shower of MAJOR_SHOWERS) {
 
 export const FEATURED_TARGETS: CatalogTargetMeta[] = [...CURATED_TARGETS];
 
-type OpenNgcRow = [string, string, number, number, number | null, number, number, string?];
+type OpenNgcRow = [
+  string,
+  string,
+  number,
+  number,
+  number | null,
+  number,
+  number,
+  (string | null)?,
+  (number | null)?,
+  (number | null)?,
+  (number | null)?,
+];
 const openNgc = openNgcRaw as unknown as {
   types: string[];
   constellations: string[];
@@ -124,10 +150,16 @@ function registerTarget(item: CatalogTargetMeta) {
 for (const item of TARGET_CATALOG) registerTarget(item);
 
 for (const row of openNgc.objects) {
-  const [code, name, typeIdx, conIdx, mag, raHours, decDeg, aliasStr] = row;
+  const [code, name, typeIdx, conIdx, mag, raHours, decDeg, aliasStr, majArcmin, minArcmin, paDeg] = row;
   const aliases = aliasStr ? aliasStr.split("|").filter(Boolean) : undefined;
+  const sizeArcmin: [number, number] | undefined =
+    typeof majArcmin === "number" && majArcmin > 0
+      ? [majArcmin, typeof minArcmin === "number" && minArcmin > 0 ? minArcmin : majArcmin]
+      : undefined;
   const existing = catalogMap.get(code.toUpperCase());
   if (existing) {
+    if (!existing.sizeArcmin && sizeArcmin) existing.sizeArcmin = sizeArcmin;
+    if (existing.paDeg == null && typeof paDeg === "number") existing.paDeg = paDeg;
     if (aliases?.length) {
       existing.aliases = existing.aliases ? [...new Set([...existing.aliases, ...aliases])] : aliases;
       for (const alias of existing.aliases) {
@@ -143,6 +175,8 @@ for (const row of openNgc.objects) {
     type: openNgc.types[typeIdx] ?? "深空天体",
     constellation: openNgc.constellations[conIdx] ?? "—",
     magnitude: mag !== null ? `${mag.toFixed(1)}m` : "—",
+    ...(sizeArcmin ? { sizeArcmin } : {}),
+    ...(typeof paDeg === "number" ? { paDeg } : {}),
     raHours,
     decDeg,
     ...(aliases?.length ? { aliases } : {}),
@@ -168,6 +202,30 @@ function numericMag(magnitude: string): number {
   return Number.isFinite(n) ? n : 99;
 }
 
+interface SearchEntry {
+  item: CatalogTargetMeta;
+  codeLower: string;
+  codeCompact: string;
+  nameLower: string;
+  constellationLower: string;
+  typeLower: string;
+  aliasesLower: string[];
+  aliasesCompact: string[];
+  mag: number;
+}
+
+const searchIndex: SearchEntry[] = TARGET_CATALOG.map((item) => ({
+  item,
+  codeLower: item.code.toLowerCase(),
+  codeCompact: normalizeKey(item.code).toLowerCase(),
+  nameLower: item.name.toLowerCase(),
+  constellationLower: item.constellation.toLowerCase(),
+  typeLower: item.type.toLowerCase(),
+  aliasesLower: item.aliases ? item.aliases.map((a) => a.toLowerCase()) : [],
+  aliasesCompact: item.aliases ? item.aliases.map((a) => normalizeKey(a).toLowerCase()) : [],
+  mag: numericMag(item.magnitude),
+}));
+
 export function searchCatalogTargets(query: string, limit = 50): CatalogTargetMeta[] {
   const trimmed = query.trim();
   if (!trimmed) return FEATURED_TARGETS.slice(0, limit);
@@ -176,32 +234,32 @@ export function searchCatalogTargets(query: string, limit = 50): CatalogTargetMe
   const qCompact = normalizeKey(trimmed).toLowerCase();
   const scored: Array<{ item: CatalogTargetMeta; rank: number; mag: number }> = [];
 
-  for (const item of TARGET_CATALOG) {
-    const codeLower = item.code.toLowerCase();
-    const codeCompact = normalizeKey(item.code).toLowerCase();
-    const nameLower = item.name.toLowerCase();
+  for (const entry of searchIndex) {
     let rank = -1;
 
-    if (codeLower === qLower || codeCompact === qCompact) {
+    if (entry.codeLower === qLower || entry.codeCompact === qCompact) {
       rank = 0;
-    } else if (item.aliases?.some((a) => normalizeKey(a).toLowerCase() === qCompact || a.toLowerCase() === qLower)) {
+    } else if (
+      entry.aliasesCompact.includes(qCompact) ||
+      entry.aliasesLower.includes(qLower)
+    ) {
       rank = 1;
-    } else if (codeLower.startsWith(qLower) || codeCompact.startsWith(qCompact)) {
+    } else if (entry.codeLower.startsWith(qLower) || entry.codeCompact.startsWith(qCompact)) {
       rank = 2;
-    } else if (nameLower.startsWith(qLower)) {
+    } else if (entry.nameLower.startsWith(qLower)) {
       rank = 3;
     } else if (
-      nameLower.includes(qLower) ||
-      codeLower.includes(qLower) ||
-      item.constellation.toLowerCase().includes(qLower) ||
-      item.type.toLowerCase().includes(qLower) ||
-      item.aliases?.some((a) => a.toLowerCase().includes(qLower))
+      entry.nameLower.includes(qLower) ||
+      entry.codeLower.includes(qLower) ||
+      entry.constellationLower.includes(qLower) ||
+      entry.typeLower.includes(qLower) ||
+      entry.aliasesLower.some((a) => a.includes(qLower))
     ) {
-      rank = item.featured ? 4 : 5;
+      rank = entry.item.featured ? 4 : 5;
     }
 
     if (rank >= 0) {
-      scored.push({ item, rank, mag: numericMag(item.magnitude) });
+      scored.push({ item: entry.item, rank, mag: entry.mag });
     }
   }
 
@@ -425,6 +483,10 @@ export function computeTargetPlan(params: {
     type: meta.type,
     constellation: meta.constellation,
     magnitude: meta.magnitude,
+    sizeArcmin: meta.sizeArcmin ?? null,
+    paDeg: meta.paDeg ?? null,
+    raDeg: meta.raHours != null ? Math.round(meta.raHours * 15 * 10000) / 10000 : null,
+    decDeg: meta.decDeg ?? null,
     ...events,
     horizonState,
     transitAltitudeDeg: events.transitTime ? round1(altAt(Date.parse(events.transitTime))) : null,

@@ -744,3 +744,30 @@ body {
   transform-origin: left center;
   pointer-events: none;
 }
+
+/* ==========================================================================
+   Tesla In-Car & Fullscreen Viewport Adaptation
+   ========================================================================== */
+
+html[data-tesla-fullscreen="true"] .eu-shell,
+:fullscreen .eu-shell {
+  min-height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+html[data-tesla-fullscreen="true"] .eu-shell main,
+:fullscreen .eu-shell main {
+  max-width: none;
+}
+
+html[data-tesla-fullscreen="true"] .eva-btn,
+html[data-tesla-fullscreen="true"] .eva-seg-btn {
+  min-height: 36px;
+}
+
+html[data-tesla-fullscreen="true"] .eva-input {
+  min-height: 36px;
+}

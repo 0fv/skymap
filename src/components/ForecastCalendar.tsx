@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { pct } from "./NightPlan";
 import { Calendar, Zap } from "lucide-react";
 import type { PlanTier, ScanResponse, SpotForecast } from "@/lib/types";
@@ -10,7 +11,7 @@ const tierLabels: Record<PlanTier, string> = {
   unavailable: "暂无推荐",
 };
 
-export function ForecastCalendar({
+export const ForecastCalendar = memo(function ForecastCalendar({
   data,
   lockedSpot,
   savedCount,
@@ -181,4 +182,4 @@ export function ForecastCalendar({
       </div>
     </section>
   );
-}
+});
