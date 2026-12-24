@@ -10,6 +10,7 @@ import { observingDates } from "@/lib/observingDate";
 import { readOptionsAsync } from "@/lib/request";
 import type { ScanResponse } from "@/lib/types";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function buildIrFrames(
   now: Date,

@@ -8,6 +8,7 @@ import { readOptionsAsync } from "@/lib/request";
 import type { RealSpotCandidate } from "@/lib/spots";
 import { haversineKm } from "@/lib/utils";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 async function handleProbe(request: Request) {
   const { lat, lon, originLat, originLon, savedSpots, settings, dayOffset, scanTimestamp } =

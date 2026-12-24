@@ -7,7 +7,7 @@ import { destinationPoint, round1 } from "./utils";
 const url = `https://data-geo.baobabtech.app/vnl/v22/${lightYear}/average_masked.tif`;
 const ttl = 30 * 86400_000;
 const images = memoizeAsync<GeoTIFFImage>(1, ttl);
-const tiles = memoizeAsync<Float32Array>(24, ttl);
+const tiles = memoizeAsync<Float32Array>(64, ttl);
 
 class RangeClient extends BaseClient {
   async request(options: RequestInit = {}) {
@@ -26,7 +26,7 @@ class RangeClient extends BaseClient {
 }
 
 async function openImage() {
-  const options = { allowFullFile: false, blockSize: 160 * 1024, cacheSize: 24 };
+  const options = { allowFullFile: false, blockSize: 160 * 1024, cacheSize: 64 };
   const tiff = await fromCustomClient(new RangeClient(url), options);
   const image = await tiff.getImage();
   // The 15″ grid has cell centres on whole multiples of 1/240°, including both endpoints.
@@ -72,15 +72,26 @@ async function radianceAt(image: GeoTIFFImage, lat: number, lon: number) {
 // Ground radiance in nW/cm²/sr is a directional hint only. Never add it to the SQM penalty.
 export async function sampleViirs(lat: number, lon: number) {
   if (lat < atlasSouth || lat > atlasNorth) return null;
-  const image = await images(url, openImage).catch(() => null);
-  if (!image) return null;
-  const bearings = Array.from({ length: 8 }, async (_, i) => {
-    const [near, far] = await Promise.all([8, 24].map((km) => {
-      const point = destinationPoint(lat, lon, i * 45, km);
-      return radianceAt(image, point.lat, point.lon);
-    }));
-    return near == null || far == null ? near ?? far : Math.max(near, far);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const budget = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), 6500);
   });
-  const [radiance, directionGlow] = await Promise.all([radianceAt(image, lat, lon), Promise.all(bearings)]);
-  return { radiance, directionGlow };
+  const work = (async () => {
+    const image = await images(url, openImage).catch(() => null);
+    if (!image) return null;
+    const bearings = Array.from({ length: 8 }, async (_, i) => {
+      const [near, far] = await Promise.all([8, 24].map((km) => {
+        const point = destinationPoint(lat, lon, i * 45, km);
+        return radianceAt(image, point.lat, point.lon);
+      }));
+      return near == null || far == null ? near ?? far : Math.max(near, far);
+    });
+    const [radiance, directionGlow] = await Promise.all([radianceAt(image, lat, lon), Promise.all(bearings)]);
+    return { radiance, directionGlow };
+  })();
+  try {
+    return await Promise.race([work, budget]);
+  } finally {
+    if (timer != null) clearTimeout(timer);
+  }
 }

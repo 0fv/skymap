@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CandidateSpot, PlanningOptions, SavedSpot, ScanResponse, SpotForecast, TargetMode } from "@/lib/types";
 import { parseSpots } from "@/lib/request";
 import { defaultCoordinateSource, parseCoordinateInput, toWgs84, type CoordinateSource } from "@/lib/coordinates";
+import { fetchJsonWithRetry, formatFetchError } from "@/lib/fetchJson";
 import { parseDisabledModels, type ModelId } from "@/lib/forecastModels";
 import { haversineKm } from "@/lib/utils";
 
@@ -31,14 +32,22 @@ async function probeAt(
   signal: AbortSignal,
 ): Promise<SpotForecast> {
   const base = JSON.parse(scanBody);
-  const res = await fetch("/api/probe", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...base, originLat: base.lat, originLon: base.lon, lat, lon, scanTimestamp }),
-    signal,
-  });
-  if (!res.ok) throw new Error("锁定机位刷新失败，请重试或解除锁定");
-  return (await res.json()).spot;
+  const data = await fetchJsonWithRetry<{ spot: SpotForecast }>(
+    "/api/probe",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...base, originLat: base.lat, originLon: base.lon, lat, lon, scanTimestamp }),
+      signal,
+      cache: "no-store",
+    },
+    {
+      retries: 2,
+      timeoutMs: 20_000,
+      httpErrorPrefix: "锁定机位刷新失败，请重试或解除锁定",
+    },
+  );
+  return data.spot;
 }
 
 export function useScan() {
@@ -231,15 +240,21 @@ export function useScan() {
     setError(null);
     (async () => {
       try {
-        const res = await fetch("/api/scan", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body,
-          signal: c.signal,
-          cache: "no-store",
-        });
-        if (!res.ok) throw new Error("扫描失败 HTTP " + res.status);
-        const next: ScanResponse = await res.json();
+        const next = await fetchJsonWithRetry<ScanResponse>(
+          "/api/scan",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+            signal: c.signal,
+            cache: "no-store",
+          },
+          {
+            retries: 2,
+            timeoutMs: 25_000,
+            httpErrorPrefix: "扫描失败",
+          },
+        );
         if (c.signal.aborted) return;
         const focus = pinned.current;
         // Candidate IDs are reassigned on every scan. Preserve the coordinate even outside the new radius.
@@ -256,7 +271,7 @@ export function useScan() {
       } catch (e) {
         if (!c.signal.aborted) {
           setData(null);
-          setError(e instanceof Error ? e.message : "扫描失败");
+          setError(formatFetchError(e, "扫描失败"));
         }
       } finally {
         if (!c.signal.aborted) setLoading(false);
@@ -264,6 +279,14 @@ export function useScan() {
     })();
     return () => c.abort();
   }, [body, version, ready]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      if (error && !data && !loading) runScan();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [error, data, loading, runScan]);
 
   const setSelectedSpotId = useCallback(
     (id: string) => {
