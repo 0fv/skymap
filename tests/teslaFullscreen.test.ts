@@ -53,12 +53,13 @@ test("builds YouTube and QQ Tesla Theater redirect URLs", () => {
   const parsed = new URL(qq);
   assert.equal(
     parsed.searchParams.get("url"),
-    "https://www.1905.com/api/redirec.html?redirect_url=https://astro.example.com/?tesla_fs=1",
+    "https://www.1905.com/api/redirect.html?redirect_url=https://astro.example.com/?tesla_fs=1-www.1905.com",
   );
 });
 
 test("parses tesla_fs and tesla preview query flags", () => {
   assert.equal(isTeslaFullscreenParam("?tesla_fs=1"), true);
+  assert.equal(isTeslaFullscreenParam("?tesla_fs=1-www.1905.com"), true);
   assert.equal(isTeslaFullscreenParam("?tesla_fs=0"), false);
   assert.equal(isTeslaPreviewParam("?tesla=1"), true);
   assert.equal(isTeslaPreviewParam(""), false);

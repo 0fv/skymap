@@ -11,6 +11,7 @@ import {
   isTeslaFullscreenParam,
   isTeslaPreviewParam,
   toggleNativeFullscreen,
+  withTeslaFullscreenFlag,
   type TeslaRedirectProvider,
 } from "@/lib/teslaFullscreen";
 
@@ -29,7 +30,7 @@ export function TeslaFullscreenControl() {
   const [wideLayout, setWideLayout] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [currentUrl, setCurrentUrl] = useState("");
-  const [copiedProvider, setCopiedProvider] = useState<TeslaRedirectProvider | null>(null);
+  const [copiedTarget, setCopiedTarget] = useState<TeslaRedirectProvider | "direct" | null>(null);
   const [fsError, setFsError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -92,10 +93,10 @@ export function TeslaFullscreenControl() {
   }, [panelOpen]);
 
   useEffect(() => {
-    if (!copiedProvider) return;
-    const timer = window.setTimeout(() => setCopiedProvider(null), 2000);
+    if (!copiedTarget) return;
+    const timer = window.setTimeout(() => setCopiedTarget(null), 2000);
     return () => window.clearTimeout(timer);
-  }, [copiedProvider]);
+  }, [copiedTarget]);
 
   const handleToggleNative = useCallback(async () => {
     setFsError(null);
@@ -104,7 +105,7 @@ export function TeslaFullscreenControl() {
       setNativeFs(next);
       notifyLayoutResize();
     } catch {
-      setFsError("当前浏览器限制了原生全屏，请使用下方特斯拉剧场全屏通道。");
+      setFsError("当前浏览器限制了原生全屏，请使用下方剧场通道或大屏铺满布局。");
       setPanelOpen(true);
     }
   }, []);
@@ -114,11 +115,14 @@ export function TeslaFullscreenControl() {
     window.location.assign(target);
   }, []);
 
-  const handleCopyRedirect = useCallback(async (provider: TeslaRedirectProvider) => {
-    const target = buildTeslaFullscreenUrl(window.location.href, provider);
+  const handleCopyUrl = useCallback(async (kind: TeslaRedirectProvider | "direct") => {
+    const target =
+      kind === "direct"
+        ? withTeslaFullscreenFlag(window.location.href)
+        : buildTeslaFullscreenUrl(window.location.href, kind);
     try {
       await navigator.clipboard.writeText(target);
-      setCopiedProvider(provider);
+      setCopiedTarget(kind);
     } catch {
       setFsError("无法写入剪贴板，请直接点击跳转按钮。");
     }
@@ -235,50 +239,70 @@ export function TeslaFullscreenControl() {
               <div className="flex items-stretch gap-1.5">
                 <button
                   type="button"
-                  onClick={() => handleLaunchRedirect("youtube")}
+                  onClick={() => handleLaunchRedirect("qq")}
                   className="eva-btn eva-btn-solid flex-1 justify-between"
                 >
-                  <span>YouTube 剧场全屏（推荐）</span>
+                  <span>国内剧场全屏（腾讯视频通道）</span>
                   <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleCopyRedirect("youtube")}
-                  title="复制 YouTube 剧场全屏链接"
-                  aria-label="复制 YouTube 剧场全屏链接"
+                  onClick={() => handleCopyUrl("qq")}
+                  title="复制国内剧场全屏链接"
+                  aria-label="复制国内剧场全屏链接"
                   className="eva-btn px-2.5"
                 >
-                  {copiedProvider === "youtube" ? (
+                  {copiedTarget === "qq" ? (
                     <Check className="w-3.5 h-3.5" style={{ color: "var(--eu-mint)" }} />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
                   )}
                 </button>
               </div>
-              <div className="text-[11px]" style={{ color: "var(--eu-muted)" }}>
-                打开跳转确认页后点击「前往网站 / Go to site」即可进入全屏。
+              <div className="text-[11px] leading-relaxed" style={{ color: "var(--eu-muted)" }}>
+                国行车机直连通道（借腾讯视频 → 1905 二次跳转触发无地址栏全屏，需挂入 P 挡）。
               </div>
 
               <div className="flex items-stretch gap-1.5 pt-1">
                 <button
                   type="button"
-                  onClick={() => handleLaunchRedirect("qq")}
+                  onClick={() => handleLaunchRedirect("youtube")}
                   className="eva-btn flex-1 justify-between"
                 >
-                  <span>国内剧场通道（腾讯视频 · 实验性）</span>
+                  <span>海外剧场全屏（YouTube 通道）</span>
                   <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleCopyRedirect("qq")}
-                  title="复制国内剧场全屏链接"
-                  aria-label="复制国内剧场全屏链接"
+                  onClick={() => handleCopyUrl("youtube")}
+                  title="复制 YouTube 剧场全屏链接"
+                  aria-label="复制 YouTube 剧场全屏链接"
                   className="eva-btn px-2.5"
                 >
-                  {copiedProvider === "qq" ? (
+                  {copiedTarget === "youtube" ? (
                     <Check className="w-3.5 h-3.5" style={{ color: "var(--eu-mint)" }} />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+              <div className="text-[11px] leading-relaxed" style={{ color: "var(--eu-muted)" }}>
+                需车机可访问 YouTube，在跳转确认页点击「前往网站 / Go to site」即可进入全屏。
+              </div>
+
+              <div className="flex items-stretch gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleCopyUrl("direct")}
+                  className="eva-btn flex-1 justify-between"
+                >
+                  <span>
+                    {copiedTarget === "direct" ? "已复制大屏直达链接" : "复制大屏直达链接 (?tesla_fs=1)"}
+                  </span>
+                  {copiedTarget === "direct" ? (
+                    <Check className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--eu-mint)" }} />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
                   )}
                 </button>
               </div>

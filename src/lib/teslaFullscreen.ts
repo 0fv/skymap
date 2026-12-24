@@ -12,11 +12,12 @@ export function isTeslaBrowser(userAgent: string): boolean {
 }
 
 /**
- * Returns true if the URL indicates the page was opened via Tesla fullscreen redirect.
+ * Returns true if the URL indicates the page was opened via Tesla fullscreen mode.
  */
 export function isTeslaFullscreenParam(search: string): boolean {
   const params = new URLSearchParams(search);
-  return params.get(TESLA_FS_PARAM) === "1";
+  const value = params.get(TESLA_FS_PARAM);
+  return value === "1" || Boolean(value && value.startsWith("1-"));
 }
 
 /**
@@ -30,29 +31,32 @@ export function isTeslaPreviewParam(search: string): boolean {
 /**
  * Appends `tesla_fs=1` to a target URL while preserving existing query parameters and hash.
  */
-export function withTeslaFullscreenFlag(rawUrl: string): string {
+export function withTeslaFullscreenFlag(rawUrl: string, suffix?: string): string {
   const url = new URL(rawUrl);
-  url.searchParams.set(TESLA_FS_PARAM, "1");
+  url.searchParams.set(TESLA_FS_PARAM, suffix ? `1-${suffix}` : "1");
   return url.toString();
 }
 
 /**
- * Builds a Tesla Theater redirect URL that opens the target page in Tesla's
+ * Builds a Tesla Theater redirect URL that opens the target page inside Tesla's
  * borderless fullscreen container (requires vehicle to be in Park).
  *
  * - `youtube`: Standard YouTube redirect (`youtube.com/redirect?q=...`), works on
- *   global Tesla vehicles.
- * - `qq`: Experimental Mainland China redirect chain via Tencent Video (`v.qq.com`).
+ *   global Tesla vehicles or when YouTube is reachable.
+ * - `qq`: Mainland China double-redirect via Tencent Video (`v.qq.com`) and
+ *   `www.1905.com/api/redirect.html` (embeds `www.1905.com` in the query value
+ *   without `&` so the intermediate redirector passes host substring checks).
  */
 export function buildTeslaFullscreenUrl(
   currentUrl: string,
   provider: TeslaRedirectProvider = "youtube",
 ): string {
-  const target = withTeslaFullscreenFlag(currentUrl);
   if (provider === "qq") {
-    const intermediate = `https://www.1905.com/api/redirec.html?redirect_url=${target}`;
+    const target = withTeslaFullscreenFlag(currentUrl, "www.1905.com");
+    const intermediate = `https://www.1905.com/api/redirect.html?redirect_url=${target}`;
     return `https://v.qq.com/search_redirect.html?url=${encodeURIComponent(intermediate)}`;
   }
+  const target = withTeslaFullscreenFlag(currentUrl);
   return `https://www.youtube.com/redirect?q=${encodeURIComponent(target)}`;
 }
 
