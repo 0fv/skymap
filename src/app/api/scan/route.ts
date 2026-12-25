@@ -121,108 +121,12 @@ async function computeScan(options: Awaited<ReturnType<typeof readOptionsAsync>>
   return response;
 }
 
-function traceScan(options: Awaited<ReturnType<typeof readOptionsAsync>>): Response {
-  const enc = new TextEncoder();
-  const t0 = performance.now();
-  let timer: ReturnType<typeof setInterval> | null = null;
-  let closed = false;
-  const stop = () => {
-    if (timer != null) {
-      clearInterval(timer);
-      timer = null;
-    }
-  };
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      const log = (msg: string) => {
-        if (closed) return;
-        try {
-          controller.enqueue(enc.encode(`[+${Math.round(performance.now() - t0)}ms] ${msg}\n`));
-        } catch {
-          closed = true;
-          stop();
-        }
-      };
-      log(`start lat=${options.lat} lon=${options.lon} radius=${options.settings.radiusKm} mode=${options.settings.targetMode}`);
-      timer = setInterval(() => log("...waiting"), 2000);
-      void (async () => {
-        try {
-          const { lat, lon, name: originName, originIsWater, settings, dayOffset, savedSpots } = options;
-          const now = new Date();
-          const [grid, spaceWeather] = await Promise.all([
-            discoverRealCandidateSpots(originName, lat, lon, settings.radiusKm, savedSpots, originIsWater, settings.mode).then((r) => {
-              log(`spots done count=${r.length} sources=${r.map((s) => s.source).join(",")}`);
-              return r;
-            }),
-            fetchSpaceWeather(lat).then((r) => {
-              log(`spaceWeather done avail=${r.available}`);
-              return r;
-            }),
-          ]);
-          const [weather, light, horizons] = await Promise.all([
-            weatherFor(grid, now, settings.disabledModels).then((r) => {
-              log(`weatherFor done avail=${r[0]?.timings.map((t) => t.freshness).join(",")}`);
-              return r;
-            }),
-            sampleLightPollutionBatch(grid, true).then((r) => {
-              log(`lightPollution done sqm=${r.filter((x) => x.sqm != null).length}/${r.length} viirs=${r.filter((x) => x.radiance != null).length}/${r.length}`);
-              return r;
-            }),
-            Promise.all(grid.map((s) => (s.isWater ? null : fetchTerrainHorizon(s.lat, s.lon)))).then((r) => {
-              log(`horizons done nonNull=${r.filter(Boolean).length}/${r.length}`);
-              return r;
-            }),
-          ]);
-          const anchorDates = observingDates(lat, lon, now);
-          buildCalendars(anchorDates, dayOffset, (anchorDate, day, summaryOnly) =>
-            grid.map((site, i) =>
-              evaluate(site, weather[i], light[i], settings, now, day, anchorDate, horizons[i], weather[0], summaryOnly),
-            ),
-          );
-          log(`buildCalendars done spaceWeather=${spaceWeather.available}`);
-          log("ALL DONE");
-        } catch (err) {
-          log(`ERROR ${err instanceof Error ? err.message : String(err)}`);
-        } finally {
-          stop();
-          if (!closed) {
-            closed = true;
-            try {
-              controller.close();
-            } catch {
-              /* already closed */
-            }
-          }
-        }
-      })();
-    },
-    cancel() {
-      closed = true;
-      stop();
-    },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "no-store, no-transform",
-      "X-Accel-Buffering": "no",
-    },
-  });
-}
-
 export async function GET(request: Request) {
   const options = await readOptionsAsync(request);
-  if (new URL(request.url).searchParams.get("trace") === "1") {
-    return traceScan(options);
-  }
   return streamJson(() => computeScan(options), "扫描服务暂时不可用，请稍后重试");
 }
 
 export async function POST(request: Request) {
   const options = await readOptionsAsync(request);
-  if (new URL(request.url).searchParams.get("trace") === "1") {
-    return traceScan(options);
-  }
   return streamJson(() => computeScan(options), "扫描服务暂时不可用，请稍后重试");
 }
