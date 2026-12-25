@@ -42,13 +42,30 @@ body {
   background: linear-gradient(90deg, #000, #424242, #2154d8, #1fa12a, #b8a625, #fd9650, #fb5a49, #fb998a, #f2f2f2);
 }
 
+.ir-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--eu-muted);
+  font-size: 11px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--eu-border-soft);
+}
+
+.ir-legend i {
+  width: 104px;
+  height: 8px;
+  border: 1px solid var(--eu-border-soft);
+  background: linear-gradient(90deg, rgba(196, 218, 240, 0.08) 0%, rgba(220, 236, 250, 0.55) 35%, #f4f9ff 65%, #38bdf8 85%, #c084fc 100%);
+}
+
 .eva-aod-layer {
   filter: saturate(1.1) contrast(1.08);
 }
 
 .eva-ir-sat-layer {
-  mix-blend-mode: screen;
-  filter: contrast(1.18) saturate(0.85);
+  image-rendering: auto;
 }
 
 /* Always display X-axis time labels on both Line and Bar charts in NERV Original theme */

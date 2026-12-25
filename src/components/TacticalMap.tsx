@@ -9,6 +9,7 @@ import { destinationPoint } from "@/lib/utils";
 import { layoutMapLabels } from "./mapLabelLayout";
 import { MapTimeline } from "./MapTimeline";
 import { aodLayer, aodStyle, aodWmsBase, snapAodTime, type AodTimeWindow } from "@/lib/aod";
+import { createIrCloudLayer, type IrCloudLayer } from "@/lib/irCloudLayer";
 import { AodLegend } from "./AodLegend";
 import { pct } from "./NightPlan";
 function escapeText(s: string) {
@@ -54,7 +55,7 @@ export function TacticalMap({
     baseSat?: import("leaflet").TileLayer;
     atlas?: import("leaflet").TileLayer;
     aod?: import("leaflet").TileLayer.WMS;
-    irSat?: import("leaflet").TileLayer;
+    irSat?: IrCloudLayer;
     sightlinesGroup?: import("leaflet").LayerGroup;
     bearingsGroup?: import("leaflet").LayerGroup;
     markersGroup?: import("leaflet").LayerGroup;
@@ -92,7 +93,7 @@ export function TacticalMap({
   const [aodOpacity, setAodOpacity] = useState(0.55);
   const aodOpacityRef = useRef(aodOpacity);
   aodOpacityRef.current = aodOpacity;
-  const [irOpacity, setIrOpacity] = useState(0.52);
+  const [irOpacity, setIrOpacity] = useState(0.78);
   const [irFrameIdx, setIrFrameIdx] = useState(5);
   const [playingIr, setPlayingIr] = useState(false);
 
@@ -115,7 +116,7 @@ export function TacticalMap({
     let active = true;
     import("leaflet").then(({ default: L }) => {
       if (!active || !mapRef.current) return;
-      const layer = L.tileLayer(data.satellite.irTileUrl, {
+      const layer = createIrCloudLayer(L, data.satellite.irTileUrl, {
         maxNativeZoom: irZoom,
         maxZoom: 16,
         zIndex: 20,
@@ -917,6 +918,14 @@ export function TacticalMap({
           </a>
           <span>南纬 65° 至北纬 75° · 颜色不代表 Bortle 等级</span>
           {atlasFailed && <span style={{ color: "var(--eu-accent)" }}>部分光害图块未加载</span>}
+        </div>
+      )}
+      {showIrSat && (
+        <div className="ir-legend" aria-label="红外卫星云图图例">
+          <span>晴空透明</span><i aria-hidden="true" /><span>厚云/高云顶</span>
+          <span>
+            {data.satellite.irSourceName} · Infra+ 增强 · {activeIrFrame?.label ?? "最新 LIVE"}
+          </span>
         </div>
       )}
       {showAod && activeSpot && (
