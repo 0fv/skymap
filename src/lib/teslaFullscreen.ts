@@ -44,8 +44,9 @@ export function withTeslaFullscreenFlag(rawUrl: string, suffix?: string): string
  * - `youtube`: Standard YouTube redirect (`youtube.com/redirect?q=...`), works on
  *   global Tesla vehicles or when YouTube is reachable.
  * - `qq`: Mainland China double-redirect via Tencent Video (`v.qq.com`) and
- *   `www.1905.com/api/redirect.html` (embeds `www.1905.com` in the query value
- *   without `&` so the intermediate redirector passes host substring checks).
+ *   `www.1905.com/api/redirec.html` (intentionally spelled without `t`, and
+ *   embeds `www.1905.com` in the query value without `&` so the intermediate
+ *   redirector passes host substring checks).
  */
 export function buildTeslaFullscreenUrl(
   currentUrl: string,
@@ -53,7 +54,7 @@ export function buildTeslaFullscreenUrl(
 ): string {
   if (provider === "qq") {
     const target = withTeslaFullscreenFlag(currentUrl, "www.1905.com");
-    const intermediate = `https://www.1905.com/api/redirect.html?redirect_url=${target}`;
+    const intermediate = `https://www.1905.com/api/redirec.html?redirect_url=${target}`;
     return `https://v.qq.com/search_redirect.html?url=${encodeURIComponent(intermediate)}`;
   }
   const target = withTeslaFullscreenFlag(currentUrl);

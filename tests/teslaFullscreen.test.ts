@@ -53,7 +53,7 @@ test("builds YouTube and QQ Tesla Theater redirect URLs", () => {
   const parsed = new URL(qq);
   assert.equal(
     parsed.searchParams.get("url"),
-    "https://www.1905.com/api/redirect.html?redirect_url=https://astro.example.com/?tesla_fs=1-www.1905.com",
+    "https://www.1905.com/api/redirec.html?redirect_url=https://astro.example.com/?tesla_fs=1-www.1905.com",
   );
 });
 
