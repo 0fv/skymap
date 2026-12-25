@@ -1,7 +1,7 @@
-import { Body, Equator, Horizon, Observer, SearchHourAngle, SiderealTime } from "astronomy-engine";
+import { Body, Equator, Observer, SearchHourAngle, SiderealTime } from "astronomy-engine";
 import { TZDate } from "@date-fns/tz";
 import {
-  bodyRiseSet, catalogEquator, catalogPosition, GALACTIC_CENTER,
+  bodyRiseSet, catalogEquator, catalogPosition, fastHorizon, GALACTIC_CENTER,
   intervals, moonPosition, nightAltitude, type Interval,
 } from "./astronomy";
 import { shiftDate, zoneAt } from "./observingDate";
@@ -304,10 +304,25 @@ export function recommendedModeForTarget(code?: string | null): TargetMode | nul
   return "deepsky";
 }
 
+const planetOrigin = new Observer(0, 0, 0);
+const planetEquatorCache = new Map<string, { ra: number; dec: number }>();
+
 function targetHorizon(meta: CatalogTargetMeta, date: Date, observer: Observer) {
   if (meta.body !== undefined) {
+    if (meta.body !== Body.Moon) {
+      const bucket = Math.round(date.getTime() / 1_800_000);
+      const key = `${meta.body}:${bucket}`;
+      let eq = planetEquatorCache.get(key);
+      if (!eq) {
+        if (planetEquatorCache.size >= 1024) planetEquatorCache.clear();
+        const raw = Equator(meta.body, new Date(bucket * 1_800_000), planetOrigin, true, true);
+        eq = { ra: raw.ra, dec: raw.dec };
+        planetEquatorCache.set(key, eq);
+      }
+      return fastHorizon(date, observer, eq.ra, eq.dec);
+    }
     const eq = Equator(meta.body, date, observer, true, true);
-    return Horizon(date, observer, eq.ra, eq.dec, "normal");
+    return fastHorizon(date, observer, eq.ra, eq.dec);
   }
   return catalogPosition(date, observer, meta.raHours!, meta.decDeg!);
 }

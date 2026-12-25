@@ -38,6 +38,7 @@ function buildIrFrames(
 }
 
 async function handleScan(request: Request) {
+  const t0 = performance.now();
   const {
     lat,
     lon,
@@ -53,17 +54,20 @@ async function handleScan(request: Request) {
     discoverRealCandidateSpots(originName, lat, lon, radiusKm, savedSpots, originIsWater, mode),
     fetchSpaceWeather(lat),
   ]);
+  const tSpots = performance.now();
   const [weather, light, horizons] = await Promise.all([
     weatherFor(grid, now, settings.disabledModels),
     sampleLightPollutionBatch(grid, true),
     Promise.all(grid.map((s) => (s.isWater ? null : fetchTerrainHorizon(s.lat, s.lon)))),
   ]);
+  const tFetch = performance.now();
   const anchorDates = observingDates(lat, lon, now);
-  const { spots: sortedSpots, fiveNights } = buildCalendars(anchorDates, dayOffset, (anchorDate, day) =>
+  const { spots: sortedSpots, fiveNights } = buildCalendars(anchorDates, dayOffset, (anchorDate, day, summaryOnly) =>
     grid.map((site, i) =>
-      evaluate(site, weather[i], light[i], settings, now, day, anchorDate, horizons[i], weather[0]),
+      evaluate(site, weather[i], light[i], settings, now, day, anchorDate, horizons[i], weather[0], summaryOnly),
     ),
   );
+  const tEval = performance.now();
   const bestSpot = sortedSpots.find(recommendable);
   const origin = sortedSpots.find((s) => s.id === "P-00")!;
   let irLayerId = "Himawari_AHI_Band13_Clean_Infrared";
@@ -118,7 +122,16 @@ async function handleScan(request: Request) {
     originSpotId: "P-00",
   };
 
-  return NextResponse.json(response);
+  const serverTiming = [
+    `spots;dur=${Math.round(tSpots - t0)}`,
+    `fetch;dur=${Math.round(tFetch - tSpots)}`,
+    `eval;dur=${Math.round(tEval - tFetch)}`,
+    `total;dur=${Math.round(performance.now() - t0)}`,
+  ].join(", ");
+
+  return NextResponse.json(response, {
+    headers: { "Server-Timing": serverTiming },
+  });
 }
 
 export async function GET(request: Request) {

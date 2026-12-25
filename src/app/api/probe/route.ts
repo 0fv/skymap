@@ -60,8 +60,8 @@ async function handleProbe(request: Request) {
     lat,
     lon,
   };
-  const { spots: [spot] } = buildCalendars(anchorDates, dayOffset, (anchorDate, day) => [
-    evaluate(site, weather[0], light[0], settings, now, day, anchorDate, horizonDeg, weather[1] ?? weather[0]),
+  const { spots: [spot] } = buildCalendars(anchorDates, dayOffset, (anchorDate, day, summaryOnly) => [
+    evaluate(site, weather[0], light[0], settings, now, day, anchorDate, horizonDeg, weather[1] ?? weather[0], summaryOnly),
   ]);
   return NextResponse.json({ spot });
 }

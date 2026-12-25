@@ -9,8 +9,8 @@ const DISTANCES_KM = [
   0.2, 0.3, 0.4, 0.5, 0.65, 0.8, 1, 1.2, 1.5, 1.8, 2, 2.3, 2.6, 3, 3.4, 3.8, 4.2, 4.6, 5, 5.5, 6, 7, 8, 9, 10,
   11, 12, 13.5, 15, 17, 19, 21, 23, 26, 29, 32, 36, 40, 45, 50,
 ];
-// Cap decoded tile memory at 32 MiB. Cache the underlying terrain, not observer-specific angles.
-const tiles = memoizeAsync<Buffer | null>(128, 30 * 86400_000);
+// Cap decoded tile memory at 64 MiB. Cache the underlying terrain, not observer-specific angles.
+const tiles = memoizeAsync<Buffer | null>(256, 30 * 86400_000);
 
 export function horizonAngleDeg(h0Meters: number, h1Meters: number, distKm: number): number {
   const d = distKm * 1000;
@@ -21,7 +21,7 @@ export function horizonAngleDeg(h0Meters: number, h1Meters: number, distKm: numb
 
 // Bound concurrency across all sites and simultaneous scans, including map probes.
 const waiting: Array<() => void> = [];
-let permits = 8;
+let permits = 16;
 async function withPermit<T>(load: () => Promise<T>) {
   if (permits) permits--;
   else await new Promise<void>((resolve) => waiting.push(resolve));
@@ -41,11 +41,14 @@ function loadTile(key: string, deadline: number) {
       if (remaining <= 0) return null;
       try {
         const response = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${key}.png`, {
-          signal: AbortSignal.timeout(Math.min(remaining, 5000)),
+          signal: AbortSignal.timeout(Math.min(remaining, 3500)),
           cache: "no-store",
         });
         if (!response.ok) return null;
-        const png = PNG.sync.read(Buffer.from(await response.arrayBuffer()));
+        const buf = Buffer.from(await response.arrayBuffer());
+        if (deadline - Date.now() <= 0) return null;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        const png = PNG.sync.read(buf);
         return png.width === 256 && png.height === 256 ? png.data : null;
       } catch {
         return null;
@@ -87,7 +90,7 @@ export async function fetchTerrainHorizon(
   const rays = Array.from({ length: BEARINGS }, (_, dir) =>
     DISTANCES_KM.map((km) => sample(destinationPoint(lat, lon, (dir * 360) / BEARINGS, km), km)),
   );
-  const deadline = Date.now() + 9500;
+  const deadline = Date.now() + 5500;
   const data = new Map(
     await Promise.all([...keys].map(async (key) => [key, await loadTile(key, deadline)] as const)),
   );

@@ -11,7 +11,7 @@ const tiles = memoizeAsync<Float32Array>(64, ttl);
 
 class RangeClient extends BaseClient {
   async request(options: RequestInit = {}) {
-    const res = await fetch(this.url, { ...options, cache: "no-store", signal: AbortSignal.timeout(4500) });
+    const res = await fetch(this.url, { ...options, cache: "no-store", signal: AbortSignal.timeout(3500) });
     if (res.status !== 206) {
       await res.body?.cancel();
       throw new Error("VIIRS range unavailable");
@@ -73,21 +73,30 @@ async function radianceAt(image: GeoTIFFImage, lat: number, lon: number) {
 export async function sampleViirs(lat: number, lon: number) {
   if (lat < atlasSouth || lat > atlasNorth) return null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
   const budget = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), 6500);
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve(null);
+    }, 4500);
   });
   const work = (async () => {
     const image = await images(url, openImage).catch(() => null);
-    if (!image) return null;
+    if (!image || timedOut) return null;
     const bearings = Array.from({ length: 8 }, async (_, i) => {
+      if (timedOut) return null;
       const [near, far] = await Promise.all([8, 24].map((km) => {
+        if (timedOut) return Promise.resolve(null);
         const point = destinationPoint(lat, lon, i * 45, km);
         return radianceAt(image, point.lat, point.lon);
       }));
       return near == null || far == null ? near ?? far : Math.max(near, far);
     });
-    const [radiance, directionGlow] = await Promise.all([radianceAt(image, lat, lon), Promise.all(bearings)]);
-    return { radiance, directionGlow };
+    const [radiance, directionGlow] = await Promise.all([
+      timedOut ? Promise.resolve(null) : radianceAt(image, lat, lon),
+      Promise.all(bearings),
+    ]);
+    return timedOut ? null : { radiance, directionGlow };
   })();
   try {
     return await Promise.race([work, budget]);

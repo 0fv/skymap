@@ -93,6 +93,7 @@ export function evaluate(
   anchorDate?: TZDate,
   horizonDeg?: number[] | null,
   originWeather?: Weather,
+  summaryOnly = false,
 ): CandidateSpot {
   const { lat, lon, distanceKm } = site;
   const date = anchorDate ? anchorObservingDate(lat, lon, anchorDate) : observingDate(lat, lon, now, day);
@@ -275,7 +276,9 @@ export function evaluate(
 
   // Compare each individual model over the exact same target and time range.
   // A gap invalidates its score, even when the other models cover that interval.
-  const timeline: TimelineSlot[] = views.map(({ track, snapshot, samples, position: sky }) => {
+  // Skip per-model timeline, target list formatting, and targetPlan on non-selected nights
+  // where buildCalendars only retains NightForecastSummary.
+  const timeline: TimelineSlot[] = summaryOnly ? [] : views.map(({ track, snapshot, samples, position: sky }) => {
     const { hour } = snapshot;
     const { cloud, atm: a, quality } = hour;
     const hasLayers = cloud && hour.active.every((m) => !m.fallback);
@@ -315,7 +318,7 @@ export function evaluate(
       models: { ecmwf: null, aifs: null, icon: null, gfs: null },
     };
   });
-  const enriched = models.map((m, i): ModelForecast => {
+  const enriched = summaryOnly ? models : models.map((m, i): ModelForecast => {
     const shared = new Set<string>();
     const points: HourlyPoint[] = [];
     const clear: Hour[] = [];
@@ -392,7 +395,7 @@ export function evaluate(
     };
   });
   // Preserve the planner’s choice order, including confidence and duration tie-breaks.
-  const rankedTargets = tracks.flatMap((tr) => {
+  const rankedTargets = summaryOnly ? [] : tracks.flatMap((tr) => {
     const best = tr.choices[0];
     const range = best ?? longestWindow(tr.visible);
     if (!range && tr !== primary) return [];
@@ -454,7 +457,7 @@ export function evaluate(
   });
 
   const categoryCounters = new Map<SkyTargetCategory, number>();
-  const targets: SkyTarget[] = rankedTargets.map((item, idx) => {
+  const targets: SkyTarget[] = summaryOnly ? [] : rankedTargets.map((item, idx) => {
     const cat = item.category ?? "other";
     const catRank = (categoryCounters.get(cat) ?? 0) + 1;
     categoryCounters.set(cat, catRank);
@@ -464,7 +467,7 @@ export function evaluate(
       categoryRank: catRank,
     };
   });
-  const targetPlan = settings.targetCode
+  const targetPlan = !summaryOnly && settings.targetCode
     ? computeTargetPlan({
         code: target,
         lat,
@@ -587,12 +590,12 @@ function summarizeNight(spot: CandidateSpot, date: TZDate, day: number): NightFo
 export function buildCalendars(
   dates: TZDate[],
   dayOffset: number,
-  evaluateDay: (date: TZDate, day: number) => CandidateSpot[],
+  evaluateDay: (date: TZDate, day: number, summaryOnly: boolean) => CandidateSpot[],
 ): { spots: SpotForecast[]; fiveNights: NightForecastSummary[] } {
   const bySite = new Map<string, NightForecastSummary[]>();
   let selected: CandidateSpot[] = [];
   const fiveNights = dates.map((date, day) => {
-    const ranked = evaluateDay(date, day).sort(rank);
+    const ranked = evaluateDay(date, day, day !== dayOffset).sort(rank);
     if (day === dayOffset) selected = ranked;
     for (const spot of ranked) {
       const calendar = bySite.get(spot.id) ?? [];

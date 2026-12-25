@@ -33,7 +33,7 @@ function publication(model: Model) {
   return publications(model, async () => {
     const meta = await json<Record<string, number>>(
       `https://api.open-meteo.com/data/${metadataIds[model]}/static/meta.json`,
-      2500,
+      2000,
     );
     if (!meta) return null;
     const run = meta.last_run_initialisation_time * 1000;
@@ -64,7 +64,7 @@ function timing(batch: Batch | null, now: number): ModelTiming {
 const weatherCache = memoizeAsync<Batch | null>(48, 15 * 60_000);
 const airCache = memoizeAsync<Batch | null>(16, 30 * 60_000);
 const elevationCache = memoizeAsync<number[] | null>(256, 30 * 86400_000);
-export async function json<T>(url: string, ms = 9500): Promise<T | null> {
+export async function json<T>(url: string, ms = 6500): Promise<T | null> {
   try {
     const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(ms) });
     return res.ok ? await res.json() : null;
@@ -72,13 +72,13 @@ export async function json<T>(url: string, ms = 9500): Promise<T | null> {
     return null;
   }
 }
-function batch(url: string, n: number, model?: Model) {
+function batch(url: string, n: number, model?: Model, ms = model ? 6500 : 4500) {
   const air = !model;
   return (air ? airCache : weatherCache)(
     url,
     async () => {
       const [payload, meta] = await Promise.all([
-        json<Raw | Raw[]>(url).then((raw) => ({ raw, fetched: Date.now() })),
+        json<Raw | Raw[]>(url, ms).then((raw) => ({ raw, fetched: Date.now() })),
         model ? publication(model) : null,
       ]);
       const { raw, fetched } = payload;

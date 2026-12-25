@@ -250,13 +250,11 @@ async function queryOverpassMirror(
       signal: controller.signal,
       cache: "no-store",
     });
-    clearTimeout(timer);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = (await res.json()) as { elements?: OsmElement[] };
     return json.elements ?? [];
-  } catch (err) {
+  } finally {
     clearTimeout(timer);
-    throw err;
   }
 }
 
@@ -327,14 +325,13 @@ async function reverseGeocodePlace(
   lat: number,
   lon: number
 ): Promise<{ name: string | null; isWater: boolean }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2400);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2400);
     const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat.toFixed(
       4
     )}&longitude=${lon.toFixed(4)}&localityLanguage=zh`;
     const res = await fetch(url, { signal: controller.signal, cache: "no-store" });
-    clearTimeout(timer);
     if (!res.ok) return { name: null, isWater: false };
     const data = (await res.json()) as ReverseGeoResult;
     if (!data.countryName) return { name: null, isWater: true };
@@ -347,6 +344,8 @@ async function reverseGeocodePlace(
     return { name: cleanName, isWater: false };
   } catch {
     return { name: null, isWater: false };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

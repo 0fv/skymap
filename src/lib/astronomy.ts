@@ -1,7 +1,8 @@
 import { TZDate } from "@date-fns/tz";
 import {
-  Body, Equator, EquatorFromVector, Horizon, Illumination, MoonPhase, Observer,
-  RotateVector, Rotation_EQJ_EQD, SearchAltitude, SearchMoonPhase, SearchRiseSet, Spherical, VectorFromSphere,
+  Body, Equator, EquatorFromVector, Illumination, MoonPhase, Observer,
+  Refraction, RotateVector, Rotation_EQJ_EQD, SearchAltitude, SearchMoonPhase,
+  SearchRiseSet, SiderealTime, Spherical, VectorFromSphere,
 } from "astronomy-engine";
 import { isAstronomicalNight, shiftDate } from "./observingDate";
 import { memoizeSync } from "./cache";
@@ -22,16 +23,89 @@ const PHASE_NAMES: Array<{ max: number; cn: string; en: string }> = [
 
 export const GALACTIC_CENTER = { raHours: 17.761, decDeg: -29.008 };
 
+const DEG2RAD = Math.PI / 180;
+const RAD2DEG = 180 / Math.PI;
+const HOUR2RAD = Math.PI / 12;
+const SIDEREAL_HOURS_PER_MS = 1.002737909350795 / 3_600_000;
+
+const eqjEqdByDay = new Map<number, ReturnType<typeof Rotation_EQJ_EQD>>();
+const gmstByDay = new Map<number, number>();
+const catalogEquatorByKey = new Map<string, { ra: number; dec: number; sinDec: number; cosDec: number }>();
+
+function gmstHours(ms: number): number {
+  const day = Math.floor(ms / 86_400_000);
+  const midMs = (day + 0.5) * 86_400_000;
+  let base = gmstByDay.get(day);
+  if (base === undefined) {
+    if (gmstByDay.size >= 64) gmstByDay.clear();
+    base = SiderealTime(new Date(midMs));
+    gmstByDay.set(day, base);
+  }
+  return base + (ms - midMs) * SIDEREAL_HOURS_PER_MS;
+}
+
+function catalogEquatorEntry(date: Date, raHours: number, decDeg: number) {
+  const day = Math.floor(date.getTime() / 86_400_000);
+  const key = `${day}:${raHours}:${decDeg}`;
+  let entry = catalogEquatorByKey.get(key);
+  if (!entry) {
+    if (catalogEquatorByKey.size >= 2048) catalogEquatorByKey.clear();
+    const midDay = new Date((day + 0.5) * 86_400_000);
+    let rot = eqjEqdByDay.get(day);
+    if (!rot) {
+      if (eqjEqdByDay.size >= 64) eqjEqdByDay.clear();
+      rot = Rotation_EQJ_EQD(midDay);
+      eqjEqdByDay.set(day, rot);
+    }
+    const vector = VectorFromSphere(new Spherical(decDeg, 15 * raHours, 1), midDay);
+    const eq = EquatorFromVector(RotateVector(rot, vector));
+    const decRad = eq.dec * DEG2RAD;
+    entry = { ra: eq.ra, dec: eq.dec, sinDec: Math.sin(decRad), cosDec: Math.cos(decRad) };
+    catalogEquatorByKey.set(key, entry);
+  }
+  return entry;
+}
+
 // OpenNGC coordinates are J2000. Horizon and local sidereal time use the
 // true equator and equinox of the observation date (precession and nutation).
 export function catalogEquator(date: Date, raHours: number, decDeg: number) {
-  const vector = VectorFromSphere(new Spherical(decDeg, 15 * raHours, 1), date);
-  return EquatorFromVector(RotateVector(Rotation_EQJ_EQD(date), vector));
+  const { ra, dec } = catalogEquatorEntry(date, raHours, decDeg);
+  return { ra, dec };
+}
+
+export function fastHorizon(
+  date: Date,
+  observer: Observer,
+  ra: number,
+  dec: number,
+  sinDec?: number,
+  cosDec?: number,
+) {
+  const latRad = observer.latitude * DEG2RAD;
+  const sinLat = Math.sin(latRad);
+  const cosLat = Math.cos(latRad);
+  const sDec = sinDec ?? Math.sin(dec * DEG2RAD);
+  const cDec = cosDec ?? Math.cos(dec * DEG2RAD);
+  const haRad = (gmstHours(date.getTime()) + observer.longitude / 15 - ra) * HOUR2RAD;
+  const cosHa = Math.cos(haRad);
+  const sinHa = Math.sin(haRad);
+  const pz = sinLat * sDec + cosLat * cDec * cosHa;
+  const pn = cosLat * sDec - sinLat * cDec * cosHa;
+  const pw = cDec * sinHa;
+  const proj = Math.hypot(pn, pw);
+  let azimuth = 0;
+  if (proj > 0) {
+    azimuth = -RAD2DEG * Math.atan2(pw, pn);
+    if (azimuth < 0) azimuth += 360;
+  }
+  const rawAlt = 90 - RAD2DEG * Math.atan2(proj, pz);
+  const altitude = rawAlt + Refraction("normal", rawAlt);
+  return { altitude, azimuth };
 }
 
 export function catalogPosition(date: Date, observer: Observer, raHours: number, decDeg: number) {
-  const eq = catalogEquator(date, raHours, decDeg);
-  return Horizon(date, observer, eq.ra, eq.dec, "normal");
+  const eq = catalogEquatorEntry(date, raHours, decDeg);
+  return fastHorizon(date, observer, eq.ra, eq.dec, eq.sinDec, eq.cosDec);
 }
 
 function computeMilkyWayCore(observer: Observer, start: number, end: number) {
@@ -74,14 +148,23 @@ export function intervals(start: number, end: number, inside: (t: number) => boo
   return ranges;
 }
 
+const moonFractionByBucket = new Map<number, number>();
+
 // Apparent lunar center in degrees, with azimuth measured clockwise from north.
 export function moonPosition(date: Date, observer: Observer) {
   const eq = Equator(Body.Moon, date, observer, true, true);
-  return Horizon(date, observer, eq.ra, eq.dec, "normal");
+  return fastHorizon(date, observer, eq.ra, eq.dec);
 }
 
 export function moonFraction(date: Date) {
-  return Illumination(Body.Moon, date).phase_fraction;
+  const bucket = Math.round(date.getTime() / 300_000);
+  let frac = moonFractionByBucket.get(bucket);
+  if (frac === undefined) {
+    if (moonFractionByBucket.size >= 1024) moonFractionByBucket.clear();
+    frac = Illumination(Body.Moon, new Date(bucket * 300_000)).phase_fraction;
+    moonFractionByBucket.set(bucket, frac);
+  }
+  return frac;
 }
 
 // Include both twilight boundaries. The maximum can occur at either one,
