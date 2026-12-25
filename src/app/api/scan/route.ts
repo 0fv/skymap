@@ -1,10 +1,10 @@
 import { lightYear } from "@/lib/nightSky";
-import { NextResponse } from "next/server";
 import { buildCalendars, evaluate, recommendable } from "@/lib/forecast";
 import { fetchTerrainHorizon } from "@/lib/horizon";
 import { sampleLightPollutionBatch } from "@/lib/lightPollution";
 import { fetchSpaceWeather, getUpcomingMeteorEvents } from "@/lib/spaceWeather";
 import { discoverRealCandidateSpots } from "@/lib/spots";
+import { streamJson } from "@/lib/streamJson";
 import { weatherFor } from "@/lib/weather";
 import { observingDates } from "@/lib/observingDate";
 import { readOptionsAsync } from "@/lib/request";
@@ -37,8 +37,7 @@ function buildIrFrames(
   return frames;
 }
 
-async function handleScan(request: Request) {
-  const t0 = performance.now();
+async function computeScan(options: Awaited<ReturnType<typeof readOptionsAsync>>): Promise<ScanResponse> {
   const {
     lat,
     lon,
@@ -47,27 +46,24 @@ async function handleScan(request: Request) {
     settings,
     dayOffset,
     savedSpots,
-  } = await readOptionsAsync(request);
+  } = options;
   const now = new Date();
   const { radiusKm, mode, targetMode, targetCode } = settings;
   const [grid, spaceWeather] = await Promise.all([
     discoverRealCandidateSpots(originName, lat, lon, radiusKm, savedSpots, originIsWater, mode),
     fetchSpaceWeather(lat),
   ]);
-  const tSpots = performance.now();
   const [weather, light, horizons] = await Promise.all([
     weatherFor(grid, now, settings.disabledModels),
     sampleLightPollutionBatch(grid, true),
     Promise.all(grid.map((s) => (s.isWater ? null : fetchTerrainHorizon(s.lat, s.lon)))),
   ]);
-  const tFetch = performance.now();
   const anchorDates = observingDates(lat, lon, now);
   const { spots: sortedSpots, fiveNights } = buildCalendars(anchorDates, dayOffset, (anchorDate, day, summaryOnly) =>
     grid.map((site, i) =>
       evaluate(site, weather[i], light[i], settings, now, day, anchorDate, horizons[i], weather[0], summaryOnly),
     ),
   );
-  const tEval = performance.now();
   const bestSpot = sortedSpots.find(recommendable);
   const origin = sortedSpots.find((s) => s.id === "P-00")!;
   let irLayerId = "Himawari_AHI_Band13_Clean_Infrared";
@@ -122,32 +118,15 @@ async function handleScan(request: Request) {
     originSpotId: "P-00",
   };
 
-  const serverTiming = [
-    `spots;dur=${Math.round(tSpots - t0)}`,
-    `fetch;dur=${Math.round(tFetch - tSpots)}`,
-    `eval;dur=${Math.round(tEval - tFetch)}`,
-    `total;dur=${Math.round(performance.now() - t0)}`,
-  ].join(", ");
-
-  return NextResponse.json(response, {
-    headers: { "Server-Timing": serverTiming },
-  });
+  return response;
 }
 
 export async function GET(request: Request) {
-  try {
-    return await handleScan(request);
-  } catch (err) {
-    console.error("[/api/scan GET]", err);
-    return NextResponse.json({ error: "扫描服务暂时不可用，请稍后重试" }, { status: 500 });
-  }
+  const options = await readOptionsAsync(request);
+  return streamJson(() => computeScan(options), "扫描服务暂时不可用，请稍后重试");
 }
 
 export async function POST(request: Request) {
-  try {
-    return await handleScan(request);
-  } catch (err) {
-    console.error("[/api/scan POST]", err);
-    return NextResponse.json({ error: "扫描服务暂时不可用，请稍后重试" }, { status: 500 });
-  }
+  const options = await readOptionsAsync(request);
+  return streamJson(() => computeScan(options), "扫描服务暂时不可用，请稍后重试");
 }

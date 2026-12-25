@@ -1,8 +1,8 @@
-import { NextResponse } from "next/server";
 import { buildCalendars, evaluate } from "@/lib/forecast";
 import { fetchTerrainHorizon } from "@/lib/horizon";
 import { sampleLightPollutionBatch } from "@/lib/lightPollution";
 import { observingDates } from "@/lib/observingDate";
+import { streamJson } from "@/lib/streamJson";
 import { json, weatherFor } from "@/lib/weather";
 import { readOptionsAsync } from "@/lib/request";
 import type { RealSpotCandidate } from "@/lib/spots";
@@ -10,9 +10,8 @@ import { haversineKm } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-async function handleProbe(request: Request) {
-  const { lat, lon, originLat, originLon, savedSpots, settings, dayOffset, scanTimestamp } =
-    await readOptionsAsync(request);
+async function computeProbe(options: Awaited<ReturnType<typeof readOptionsAsync>>) {
+  const { lat, lon, originLat, originLon, savedSpots, settings, dayOffset, scanTimestamp } = options;
   const now = new Date();
   const distKm = Math.round(haversineKm(originLat, originLon, lat, lon));
   const [weather, light, geoRaw, horizonDeg] = await Promise.all([
@@ -63,23 +62,15 @@ async function handleProbe(request: Request) {
   const { spots: [spot] } = buildCalendars(anchorDates, dayOffset, (anchorDate, day, summaryOnly) => [
     evaluate(site, weather[0], light[0], settings, now, day, anchorDate, horizonDeg, weather[1] ?? weather[0], summaryOnly),
   ]);
-  return NextResponse.json({ spot });
+  return { spot };
 }
 
 export async function GET(request: Request) {
-  try {
-    return await handleProbe(request);
-  } catch (err) {
-    console.error("[/api/probe GET]", err);
-    return NextResponse.json({ error: "单点探测服务暂时不可用，请稍后重试" }, { status: 500 });
-  }
+  const options = await readOptionsAsync(request);
+  return streamJson(() => computeProbe(options), "单点探测服务暂时不可用，请稍后重试");
 }
 
 export async function POST(request: Request) {
-  try {
-    return await handleProbe(request);
-  } catch (err) {
-    console.error("[/api/probe POST]", err);
-    return NextResponse.json({ error: "单点探测服务暂时不可用，请稍后重试" }, { status: 500 });
-  }
+  const options = await readOptionsAsync(request);
+  return streamJson(() => computeProbe(options), "单点探测服务暂时不可用，请稍后重试");
 }

@@ -134,7 +134,17 @@ export async function fetchJsonWithRetry<T>(
         );
       }
 
-      return (await res.json()) as T;
+      const data = (await res.json()) as T;
+      if (
+        data &&
+        typeof data === "object" &&
+        "error" in data &&
+        typeof (data as { error?: unknown }).error === "string" &&
+        (data as { error: string }).error.trim()
+      ) {
+        throw new HttpStatusError((data as { error: string }).error.trim(), 500);
+      }
+      return data;
     } catch (err) {
       if (callerSignal?.aborted) {
         throw err;
